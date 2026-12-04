@@ -3,11 +3,14 @@
 
 import { spawn, type ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { SAMPLES_PER_PACKET } from './rtp.ts';
 
 export type AudioBackend = 'pw' | 'alsa';
 
-const FRAME_BYTES = SAMPLES_PER_PACKET * 2;
+// El micro se captura a 16 kHz (banda ancha, para grabar y transcribir mejor) y el altavoz
+// reproduce a 8 kHz (lo que llega por la línea).
+export const CAPTURE_RATE = 16000;
+const PLAYBACK_RATE = 8000;
+const FRAME_BYTES = (CAPTURE_RATE / 50) * 2; // 20 ms
 
 export interface AudioTargets {
   /** Nombre del micrófono de PipeWire (node.name); sin él, el predeterminado. */
@@ -19,22 +22,22 @@ export interface AudioTargets {
 function commands(backend: AudioBackend, targets: AudioTargets): { rec: [string, string[]]; play: [string, string[]] } {
   if (backend === 'alsa') {
     // Periodos de 20 ms: sin ellos arecord entrega bloques de 128 ms.
-    const args = ['-q', '-t', 'raw', '-f', 'S16_LE', '-r', '8000', '-c', '1', '--period-time=20000', '--buffer-time=80000'];
-    return { rec: ['arecord', args], play: ['aplay', args] };
+    const args = (rate: number) => ['-q', '-t', 'raw', '-f', 'S16_LE', '-r', String(rate), '-c', '1', '--period-time=20000', '--buffer-time=80000'];
+    return { rec: ['arecord', args(CAPTURE_RATE)], play: ['aplay', args(PLAYBACK_RATE)] };
   }
   // pw-cat escribe en stdout con búfer de stdio: sin stdbuf entrega bloques de 4096 bytes cada 256 ms
   // y el RTP sale a ráfagas, que el otro extremo oye como voz robótica.
-  const args = ['--raw', '--format', 's16', '--rate', '8000', '--channels', '1'];
+  const args = (rate: number) => ['--raw', '--format', 's16', '--rate', String(rate), '--channels', '1'];
   const target = (name?: string) => (name ? ['--target', name] : []);
   return {
-    rec: ['stdbuf', ['-o0', 'pw-cat', '--record', ...target(targets.source), ...args, '--latency', '20ms', '-']],
+    rec: ['stdbuf', ['-o0', 'pw-cat', '--record', ...target(targets.source), ...args(CAPTURE_RATE), '--latency', '20ms', '-']],
     // Más margen al reproducir: su búfer es el colchón contra el jitter de la red.
-    play: ['stdbuf', ['-i0', 'pw-cat', '--playback', ...target(targets.sink), ...args, '--latency', '60ms', '-']],
+    play: ['stdbuf', ['-i0', 'pw-cat', '--playback', ...target(targets.sink), ...args(PLAYBACK_RATE), '--latency', '60ms', '-']],
   };
 }
 
 export interface AudioEvents {
-  /** 20 ms de audio del micrófono (320 bytes PCM s16le). */
+  /** 20 ms de audio del micrófono (640 bytes PCM s16le a 16 kHz). */
   frame: [pcm: Buffer];
   error: [err: Error];
 }

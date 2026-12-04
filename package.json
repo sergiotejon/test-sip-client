@@ -12,6 +12,7 @@
     "start": "node --env-file-if-exists=.env src/cli.ts",
     "transcribe": "node --env-file-if-exists=.env src/transcribe-cli.ts",
     "whisper:model": "node scripts/download-model.ts",
+    "wer": "node scripts/wer.ts",
     "test": "node --test test/",
     "typecheck": "tsc"
   },

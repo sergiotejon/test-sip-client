@@ -5,6 +5,7 @@ import { EventEmitter } from 'node:events';
 import { AudioDevice } from './media/audio.ts';
 import { AEC_SINK, AEC_SOURCE, EchoCanceller } from './media/aec.ts';
 import { MediaClock, type MediaStats } from './media/clock.ts';
+import { Downsampler16to8 } from './media/resample.ts';
 import { decode, encode, type G711Codec } from './media/g711.ts';
 import { RtpSession } from './media/rtp.ts';
 import { CallRecorder, type RecordingInfo } from './record/recorder.ts';
@@ -22,6 +23,7 @@ export class Phone extends EventEmitter<PhoneEvents> {
   private readonly rtp: RtpSession;
   private readonly audio: AudioDevice;
   private readonly clock: MediaClock;
+  private readonly downsampler = new Downsampler16to8();
   private codec: G711Codec = 'PCMA';
   private audioOn = false;
   private recorder: CallRecorder | undefined;
@@ -44,9 +46,10 @@ export class Phone extends EventEmitter<PhoneEvents> {
       (pcm) => this.rtp.sendAudio(encode(this.codec, pcm)),
       (pcm) => this.audio.play(pcm),
     );
-    this.audio.on('frame', (pcm) => {
-      this.clock.pushCaptured(pcm);
-      this.recorder?.local.write(pcm);
+    this.audio.on('frame', (pcm16k) => {
+      // Se graba en banda ancha (mejor para Whisper) y se envía a 8 kHz (lo que admite G.711).
+      this.recorder?.local.write16k(pcm16k);
+      this.clock.pushCaptured(this.downsampler.process(pcm16k));
     });
     this.audio.on('error', (err) => this.emit('error', err));
     this.rtp.on('audio', (payload) => {
@@ -181,6 +184,7 @@ export class Phone extends EventEmitter<PhoneEvents> {
 
   private stopMedia(): void {
     this.clock.stop();
+    this.downsampler.reset();
     this.audio.stop();
     this.audioOn = false;
     this.rtp.reset();

@@ -49,8 +49,13 @@ class ChannelWriter {
     writeSync(this.fd, wavHeader(0));
   }
 
+  /** Audio a 8 kHz (lo que llega por la línea): se sube a 16 kHz. */
   write(pcm8k: Buffer): void {
-    const chunk = upsample2x(pcm8k);
+    this.write16k(upsample2x(pcm8k));
+  }
+
+  /** Audio ya a 16 kHz (el micrófono en banda ancha). */
+  write16k(chunk: Buffer): void {
     const chunkSamples = chunk.length >> 1;
     const elapsed = Math.floor(((Date.now() - this.startedAt) / 1000) * RATE);
     // Nunca más audio que tiempo real (+1 s de margen): un emisor que inunde no llena el disco.

@@ -60,7 +60,7 @@ Nada se graba por defecto. `grabar` activa la grabación de la llamada en curso,
 
 Cada grabación crea una carpeta en `recordings/` (no se sube a git) con:
 
-- `local.wav` y `remote.wav`: un canal por interlocutor, PCM mono a 16 kHz, alineados en el tiempo.
+- `local.wav` y `remote.wav`: un canal por interlocutor, PCM mono a 16 kHz, alineados en el tiempo. Tu micrófono se graba en banda ancha (16 kHz) antes de bajarlo a 8 kHz para la línea. La voz de la otra persona llega por teléfono a 8 kHz.
 - `meta.json`: datos de la llamada.
 - `transcript.md`: la transcripción legible, si Whisper está configurado.
 - `transcript.json`: los segmentos (`speaker`, `fromMs`, `toMs`, `text`), el idioma y el modelo.
@@ -101,7 +101,7 @@ Con una llamada de 60 s, grabada con un micrófono de webcam y con el canal del 
 | `large-v3-turbo` q5_0 | 575 MB | ~10 s | Más errores en frases cortas y con poco volumen |
 | `large-v3` q5_0 | 1,1 GB | ~15 s | **El mejor en español**: menos errores y mejor puntuación. `npm run whisper:model -- large-v3` |
 
-El límite real lo pone el audio: la voz telefónica a 8 kHz, un micrófono lejos de la boca o la otra persona a poco volumen. Unos auriculares con micrófono mejoran la transcripción más que un modelo mayor.
+El límite real lo pone el audio: la voz telefónica a 8 kHz del interlocutor, un micrófono lejos de la boca o la otra persona a poco volumen. Unos auriculares con micrófono mejoran la transcripción más que un modelo mayor.
 
 Opciones:
 
@@ -109,6 +109,16 @@ Opciones:
 - `WHISPER_VAD_MODEL`: modelo Silero VAD (`ggml-silero-v5.1.2.bin` del repo `ggml-org/whisper-vad`). Quita frases inventadas en los silencios, pero en whisper.cpp 1.9 desplaza las marcas de tiempo y desordena quién habla. No está activado por defecto.
 
 Para volver a transcribir una grabación: `npm run transcribe -- recordings/<carpeta>`.
+
+### Medir la precisión
+
+Para comparar cambios con una cifra y no a oído, leed el texto de [`docs/prueba-lectura.md`](docs/prueba-lectura.md) por turnos en una llamada grabada y después:
+
+```bash
+npm run wer -- recordings/<carpeta> docs/prueba-lectura.md
+```
+
+Da la tasa de error por palabra (WER) de cada persona, sin contar mayúsculas, tildes ni puntuación. Para comparar modelos, cambia `WHISPER_MODEL`, vuelve a transcribir la misma carpeta y repite.
 
 **Al probar con dos teléfonos en la misma habitación,** cada micrófono capta también la voz de la otra persona, y esa frase sale en los dos canales. Usa auriculares, o pon los teléfonos en sitios distintos.
 
@@ -128,6 +138,7 @@ npm run typecheck  # tsc
 | `src/media/sdp.ts` | Oferta y respuesta SDP |
 | `src/media/rtp.ts` | RTP y DTMF RFC 4733 |
 | `src/media/g711.ts` | Códec G.711 |
+| `src/media/resample.ts` | Paso de 16 kHz a 8 kHz con filtro paso bajo |
 | `src/media/audio.ts` | Micrófono y altavoz por procesos externos |
 | `src/record/recorder.ts` | Grabación en dos WAV alineados |
 | `src/record/vad.ts` | Detección de voz y de eco por energía |
@@ -137,6 +148,7 @@ npm run typecheck  # tsc
 | `src/media/clock.ts` | Reloj de 20 ms: envía RTP a ritmo fijo y reproduce con colchón |
 | `src/cli.ts` | Línea de comandos |
 | `scripts/download-model.ts` | Descarga de modelos de whisper.cpp |
+| `scripts/wer.ts` | Tasa de error por palabra frente a un texto de referencia |
 
 ## Límites
 
