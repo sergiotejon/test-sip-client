@@ -3,6 +3,7 @@
 
 import { EventEmitter } from 'node:events';
 import { AudioDevice } from './media/audio.ts';
+import { AEC_SINK, AEC_SOURCE, EchoCanceller } from './media/aec.ts';
 import { MediaClock } from './media/clock.ts';
 import { decode, encode, type G711Codec } from './media/g711.ts';
 import { RtpSession } from './media/rtp.ts';
@@ -27,12 +28,15 @@ export class Phone extends EventEmitter<PhoneEvents> {
   /** Grabar la próxima llamada (o la actual). Se apaga al terminar cada llamada. */
   private recordWanted = false;
   private readonly recordingsDir: string;
+  private readonly cfg: AppConfig;
+  private aec: EchoCanceller | undefined;
 
   constructor(cfg: AppConfig) {
     super();
     this.ua = new UserAgent(cfg);
     this.rtp = new RtpSession(cfg.rtpPort, cfg.localIp);
-    this.audio = new AudioDevice(cfg.audioBackend);
+    this.cfg = cfg;
+    this.audio = new AudioDevice(cfg.audioBackend, { source: cfg.audioSource, sink: cfg.audioSink });
     this.recordingsDir = cfg.recordingsDir;
 
     // El reloj de medios marca el ritmo: un paquete RTP cada 20 ms y reproducción con colchón.
@@ -72,9 +76,28 @@ export class Phone extends EventEmitter<PhoneEvents> {
     }
   }
 
-  async start(): Promise<void> {
-    await this.rtp.bind();
-    await this.ua.start();
+  /** true si la cancelación de eco quedó activa. */
+  async start(): Promise<boolean> {
+    let aecOn = false;
+    if (this.cfg.aec) {
+      try {
+        this.aec = new EchoCanceller();
+        await this.aec.start(this.cfg.audioSource, this.cfg.audioSink);
+        this.audio.targets = { source: AEC_SOURCE, sink: AEC_SINK };
+        aecOn = true;
+      } catch (err) {
+        this.aec = undefined;
+        this.emit('error', new Error(`Sin cancelación de eco (${(err as Error).message.split('\n')[0]})`));
+      }
+    }
+    try {
+      await this.rtp.bind();
+      await this.ua.start();
+    } catch (err) {
+      await this.aec?.stop(); // no dejar el módulo de eco cargado si no llegamos a arrancar
+      throw err;
+    }
+    return aecOn;
   }
 
   async stop(): Promise<void> {
@@ -82,6 +105,7 @@ export class Phone extends EventEmitter<PhoneEvents> {
     this.stopRecording();
     await this.ua.stop();
     this.rtp.close();
+    await this.aec?.stop();
   }
 
   dial(target: string): CallInfo {

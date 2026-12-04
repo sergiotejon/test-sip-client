@@ -4,6 +4,7 @@ import readline from 'node:readline';
 import { loadConfig } from './config.ts';
 import { Phone } from './phone.ts';
 import { transcribeRecording } from './record/transcribe.ts';
+import { listDevices } from './media/aec.ts';
 
 const cfg = await loadConfig();
 const phone = new Phone(cfg);
@@ -80,6 +81,7 @@ const HELP = `Comandos:
   colgar            (o: hangup, h)  cuelga o cancela
   dtmf <dígitos>    (o: d)          envía tonos, p. ej. "dtmf 1#"
   estado            (o: status, s)
+  dispositivos      lista micrófonos y altavoces (para AUDIO_SOURCE / AUDIO_SINK)
   grabar            activa o desactiva la grabación de esta llamada (o la próxima)
   transcribir <dir> transcribe una grabación ya guardada
   traza             activa o desactiva la traza SIP
@@ -128,6 +130,12 @@ rl.on('line', async (line) => {
         );
         break;
       }
+      case 'dispositivos': case 'devices': {
+        const { sources, sinks } = await listDevices();
+        const fmt = (d: { name: string; description: string }) => `  ${d.description}\n    ${d.name}`;
+        log(`Micrófonos (AUDIO_SOURCE):\n${sources.map(fmt).join('\n')}\nAltavoces (AUDIO_SINK):\n${sinks.map(fmt).join('\n')}`);
+        break;
+      }
       case 'grabar': case 'record':
         phone.setRecording(!phone.recording);
         break;
@@ -158,7 +166,11 @@ process.on('SIGTERM', () => void shutdown());
 
 log(`Arrancando: ${cfg.user}@${cfg.domain} vía ${cfg.proxyHost}:${cfg.proxyPort}, IP local ${cfg.localIp}`);
 try {
-  await phone.start();
+  const aecOn = await phone.start();
+  log(
+    `🎙️  Micro: ${cfg.audioSource ?? 'predeterminado'} · altavoz: ${cfg.audioSink ?? 'predeterminado'}` +
+      (aecOn ? ' · cancelación de eco activada' : ''),
+  );
 } catch (err) {
   const e = err as NodeJS.ErrnoException;
   if (e.code === 'EADDRINUSE') {

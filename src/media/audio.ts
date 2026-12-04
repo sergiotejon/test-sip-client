@@ -9,7 +9,14 @@ export type AudioBackend = 'pw' | 'alsa';
 
 const FRAME_BYTES = SAMPLES_PER_PACKET * 2;
 
-function commands(backend: AudioBackend): { rec: [string, string[]]; play: [string, string[]] } {
+export interface AudioTargets {
+  /** Nombre del micrófono de PipeWire (node.name); sin él, el predeterminado. */
+  source?: string;
+  /** Nombre del altavoz de PipeWire (node.name); sin él, el predeterminado. */
+  sink?: string;
+}
+
+function commands(backend: AudioBackend, targets: AudioTargets): { rec: [string, string[]]; play: [string, string[]] } {
   if (backend === 'alsa') {
     // Periodos de 20 ms: sin ellos arecord entrega bloques de 128 ms.
     const args = ['-q', '-t', 'raw', '-f', 'S16_LE', '-r', '8000', '-c', '1', '--period-time=20000', '--buffer-time=80000'];
@@ -18,9 +25,10 @@ function commands(backend: AudioBackend): { rec: [string, string[]]; play: [stri
   // pw-cat escribe en stdout con búfer de stdio: sin stdbuf entrega bloques de 4096 bytes cada 256 ms
   // y el RTP sale a ráfagas, que el otro extremo oye como voz robótica.
   const args = ['--raw', '--format', 's16', '--rate', '8000', '--channels', '1', '--latency', '40ms'];
+  const target = (name?: string) => (name ? ['--target', name] : []);
   return {
-    rec: ['stdbuf', ['-o0', 'pw-cat', '--record', ...args, '-']],
-    play: ['stdbuf', ['-i0', 'pw-cat', '--playback', ...args, '-']],
+    rec: ['stdbuf', ['-o0', 'pw-cat', '--record', ...target(targets.source), ...args, '-']],
+    play: ['stdbuf', ['-i0', 'pw-cat', '--playback', ...target(targets.sink), ...args, '-']],
   };
 }
 
@@ -35,15 +43,18 @@ export class AudioDevice extends EventEmitter<AudioEvents> {
   private player: ChildProcess | undefined;
   private pending: Buffer = Buffer.alloc(0);
   private readonly backend: AudioBackend;
+  /** Se puede cambiar antes de cada llamada (p. ej. para usar los dispositivos con cancelación de eco). */
+  targets: AudioTargets;
 
-  constructor(backend: AudioBackend) {
+  constructor(backend: AudioBackend, targets: AudioTargets = {}) {
     super();
     this.backend = backend;
+    this.targets = targets;
   }
 
   start(): void {
     if (this.recorder) return;
-    const { rec, play } = commands(this.backend);
+    const { rec, play } = commands(this.backend, this.targets);
     this.recorder = spawn(rec[0], rec[1], { stdio: ['ignore', 'pipe', 'ignore'] });
     this.player = spawn(play[0], play[1], { stdio: ['pipe', 'ignore', 'ignore'] });
     for (const proc of [this.recorder, this.player]) {

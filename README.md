@@ -10,7 +10,8 @@ Es un proyecto de prueba: un MVP para entender SIP de cerca, no un softphone de 
 - **Autenticación:** Digest MD5 en REGISTER, INVITE y BYE, con un usuario de autenticación opcional distinto del usuario de la cuenta.
 - **NAT:** opcional. Con `SIP_NAT=auto` anuncia la dirección que ve el servidor (`received`/`rport`) y manda keep-alives.
 - **Audio:** G.711 A-law y µ-law en paquetes RTP de 20 ms, y DTMF RFC 4733.
-- **Dispositivos de audio:** PipeWire (`pw-cat`) o ALSA (`arecord`/`aplay`).
+- **Dispositivos de audio:** PipeWire (`pw-cat`) o ALSA (`arecord`/`aplay`). Se puede elegir micrófono y altavoz.
+- **Cancelación de eco:** usa el módulo echo-cancel de PipeWire (WebRTC AEC), que además controla la ganancia y reduce el ruido. Se carga al arrancar y se quita al salir.
 - **Grabación y transcripción opcionales:** se activan en cada llamada con `grabar`. Se guarda un WAV por interlocutor y, al colgar, se transcribe en local con [whisper.cpp](https://github.com/ggml-org/whisper.cpp), indicando quién dijo qué.
 
 ## Requisitos
@@ -20,7 +21,7 @@ No hay dependencias de npm para ejecutarlo: `npm install` solo instala TypeScrip
 | Para qué | Qué | Cómo |
 |---|---|---|
 | Ejecutar | Node ≥ 24 | ejecuta TypeScript sin compilar |
-| Audio (PipeWire, por defecto) | `pw-cat` y `stdbuf` | `pipewire` y `coreutils`; ya vienen en casi todas las distribuciones Linux de escritorio |
+| Audio (PipeWire, por defecto) | `pw-cat`, `pactl` y `stdbuf` | `pipewire`, `pipewire-pulse` o `pulseaudio-utils`, y `coreutils`; ya vienen en casi todas las distribuciones Linux de escritorio |
 | Audio (ALSA) | `arecord` y `aplay` | `alsa-utils`; con `AUDIO_BACKEND=alsa` |
 | Transcripción (opcional) | `whisper-cli` | `brew install whisper-cpp`, o compílalo desde [whisper.cpp](https://github.com/ggml-org/whisper.cpp) |
 | Transcripción (opcional) | un modelo ggml | `npm run whisper:model` |
@@ -33,10 +34,21 @@ npm start
 ```
 
 ```
-llamar <número|sip:uri>   contestar   rechazar   colgar   dtmf 1#   grabar   transcribir <carpeta>   estado   traza   salir
+llamar <número|sip:uri>   contestar   rechazar   colgar   dtmf 1#   grabar   transcribir <carpeta>
+dispositivos   estado   traza   salir
 ```
 
 Un número sin `sip:` se marca como `sip:<número>@<SIP_DOMAIN>`.
+
+### Audio
+
+Si la otra persona te oye «de fondo», «como en una cueva» o con eco, revisa tres cosas:
+
+1. **Qué micrófono usas.** El predeterminado puede ser el de la webcam, lejos de la boca. `dispositivos` lista los micrófonos y altavoces. Pon el que quieras en `AUDIO_SOURCE` y `AUDIO_SINK`.
+2. **La cancelación de eco** (`AUDIO_AEC=on`, por defecto con PipeWire). Sin ella, el micrófono capta lo que suena por los altavoces y la otra persona se oye a sí misma con retraso.
+3. **El nivel del micrófono.** Si satura, bájalo con `wpctl set-volume <id> 0.6`.
+
+Con auriculares desaparecen casi todos estos problemas.
 
 Las variables están documentadas en [`.env.example`](.env.example). Hay un ejemplo de configuración para una línea de Movistar con router HGU en [`docs/movistar.md`](docs/movistar.md).
 
@@ -50,7 +62,15 @@ Cada grabación crea una carpeta en `recordings/` (no se sube a git) con:
 
 - `local.wav` y `remote.wav`: un canal por interlocutor, PCM mono a 16 kHz, alineados en el tiempo.
 - `meta.json`: datos de la llamada.
-- `transcript.md`: la transcripción, si Whisper está configurado.
+- `transcript.md`: la transcripción legible, si Whisper está configurado.
+- `transcript.json`: los segmentos (`speaker`, `fromMs`, `toMs`, `text`), el idioma y el modelo.
+
+Cómo se transcribe:
+
+1. **Detección de voz:** en cada canal se buscan los tramos con voz por energía. Whisper no marca los silencios: estira cada frase hasta que empieza la siguiente. Así que no se usan sus tiempos, sino la hora real de cada tramo, y ese es el orden de la conversación.
+2. **Eco:** los tramos del canal propio que repiten, más bajo y con poco retraso, lo que dijo la otra persona se descartan.
+3. **Una sola ejecución de `whisper-cli` por canal,** con todos los tramos. El modelo se carga una vez.
+4. **Alucinaciones:** se descartan las típicas de Whisper con ruido («Gracias.», «Aplausos», «Subtítulos…») y las muletillas sueltas.
 
 ```text
 [00:00] Tú: Hola, ¿qué tal?
@@ -101,7 +121,9 @@ npm run typecheck  # tsc
 | `src/media/g711.ts` | Códec G.711 |
 | `src/media/audio.ts` | Micrófono y altavoz por procesos externos |
 | `src/record/recorder.ts` | Grabación en dos WAV alineados |
-| `src/record/transcribe.ts` | Transcripción con whisper.cpp por canal |
+| `src/record/vad.ts` | Detección de voz y de eco por energía |
+| `src/record/transcribe.ts` | Transcripción con whisper.cpp por tramos y canal |
+| `src/media/aec.ts` | Cancelación de eco de PipeWire y lista de dispositivos |
 | `src/phone.ts` | Une SIP, RTP, audio y grabación |
 | `src/media/clock.ts` | Reloj de 20 ms: envía RTP a ritmo fijo y reproduce con colchón |
 | `src/cli.ts` | Línea de comandos |

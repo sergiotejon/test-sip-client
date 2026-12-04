@@ -42,22 +42,13 @@ test('parseWhisperJson y formatTranscript intercalan por tiempo y quitan marcas'
   assert.equal(formatTranscript([...remote, ...local]), '[00:00] Tú: Hola, ¿qué tal?\n[00:02] Interlocutor: Muy bien.');
 });
 
-test('isSilent distingue silencio de voz', async () => {
-  const { isSilent } = await import('../src/record/transcribe.ts');
-  const silent = Buffer.alloc(44 + 32000);
-  assert.equal(isSilent(silent), true);
-  const tone = Buffer.alloc(44 + 32000);
-  for (let i = 0; i < 16000; i++) tone.writeInt16LE(Math.round(Math.sin(i / 5) * 5000), 44 + i * 2);
-  assert.equal(isSilent(tone), false);
-});
-
-test('whisperArgs añade prompt y VAD solo si se configuran', async () => {
+test('whisperArgs pasa varios ficheros y añade prompt y VAD solo si se configuran', async () => {
   const { whisperArgs } = await import('../src/record/transcribe.ts');
   const base = { cmd: 'whisper-cli', model: 'm.bin', language: 'es', threads: 2 };
-  const plain = whisperArgs(base, 'a.wav', 'a');
-  assert.ok(!plain.includes('--prompt') && !plain.includes('--vad'));
-  assert.deepEqual(plain.slice(-2), ['-f', 'a.wav']);
-  const full = whisperArgs({ ...base, prompt: 'Hola', vadModel: 'v.bin' }, 'a.wav', 'a');
+  const plain = whisperArgs(base, ['a.wav', 'b.wav']);
+  assert.ok(!plain.includes('--prompt') && !plain.includes('--vad') && !plain.includes('-of'));
+  assert.deepEqual(plain.slice(-4), ['-f', 'a.wav', '-f', 'b.wav']);
+  const full = whisperArgs({ ...base, prompt: 'Hola', vadModel: 'v.bin' }, ['a.wav']);
   assert.deepEqual(full.slice(full.indexOf('--prompt'), full.indexOf('--prompt') + 2), ['--prompt', 'Hola']);
   assert.ok(full.includes('--vad') && full.includes('v.bin'));
 });
@@ -77,4 +68,11 @@ test('CallRecorder no sobrescribe y no escribe más audio que tiempo real', () =
   } finally {
     rmSync(base, { recursive: true, force: true });
   }
+});
+
+test('isNoise descarta alucinaciones típicas y muletillas sueltas', async () => {
+  const { isNoise } = await import('../src/record/transcribe.ts');
+  for (const t of ['Gracias.', 'Aplausos', '[BLANK_AUDIO]', '(música)', 'É...', 'Eh', 'Subtítulos realizados por la comunidad de Amara.org'])
+    assert.equal(isNoise(t), true, t);
+  for (const t of ['Sí.', 'Vale, te llamo luego.', 'El tiempo.']) assert.equal(isNoise(t), false, t);
 });

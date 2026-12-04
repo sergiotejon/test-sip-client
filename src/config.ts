@@ -9,6 +9,10 @@ export interface AppConfig extends UaConfig {
   audioBackend: AudioBackend;
   trace: boolean;
   recordingsDir: string;
+  audioSource: string | undefined;
+  audioSink: string | undefined;
+  /** Cancelación de eco de PipeWire (solo con AUDIO_BACKEND=pw). */
+  aec: boolean;
   /** Sin modelo no se transcribe: solo se graba. */
   whisper: {
     cmd: string;
@@ -79,6 +83,9 @@ export async function loadConfig(env = process.env): Promise<AppConfig> {
     audioBackend: backend,
     trace: env.SIP_TRACE === '1',
     recordingsDir: env.RECORDINGS_DIR?.trim() || 'recordings',
+    audioSource: env.AUDIO_SOURCE?.trim() || undefined,
+    audioSink: env.AUDIO_SINK?.trim() || undefined,
+    aec: backend === 'pw' && (env.AUDIO_AEC?.trim() || 'on') !== 'off',
     whisper: {
       cmd: env.WHISPER_CMD?.trim() || 'whisper-cli',
       model: env.WHISPER_MODEL?.trim() || undefined,
