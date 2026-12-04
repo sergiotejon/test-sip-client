@@ -1,7 +1,7 @@
 // Grabación de una llamada en dos WAV mono a 16 kHz (lo que pide whisper.cpp): uno por canal.
 // Cada canal se alinea con el reloj de pared para que los tiempos de ambos coincidan.
 
-import { closeSync, mkdirSync, openSync, writeFileSync, writeSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, writeFileSync, writeSync } from 'node:fs';
 import path from 'node:path';
 
 const RATE = 16000;
@@ -44,7 +44,7 @@ class ChannelWriter {
   private readonly startedAt: number;
 
   constructor(file: string, startedAt: number) {
-    this.fd = openSync(file, 'w');
+    this.fd = openSync(file, 'wx');
     this.startedAt = startedAt;
     writeSync(this.fd, wavHeader(0));
   }
@@ -52,7 +52,10 @@ class ChannelWriter {
   write(pcm8k: Buffer): void {
     const chunk = upsample2x(pcm8k);
     const chunkSamples = chunk.length >> 1;
-    const expectedStart = Math.floor(((Date.now() - this.startedAt) / 1000) * RATE) - chunkSamples;
+    const elapsed = Math.floor(((Date.now() - this.startedAt) / 1000) * RATE);
+    // Nunca más audio que tiempo real (+1 s de margen): un emisor que inunde no llena el disco.
+    if (this.samples + chunkSamples > elapsed + RATE) return;
+    const expectedStart = elapsed - chunkSamples;
     const gap = expectedStart - this.samples;
     if (gap > MAX_GAP_SAMPLES) {
       writeSync(this.fd, Buffer.alloc(gap * 2));
@@ -87,8 +90,12 @@ export class CallRecorder {
     const stamp = now.toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
     // El peer viene de la red: solo dejamos caracteres seguros para un nombre de carpeta.
     const safePeer = peer.replace(/^sip:/, '').replace(/@.*$/, '').replace(/[^0-9A-Za-z+]/g, '_').slice(0, 32) || 'desconocido';
-    this.dir = path.resolve(baseDir, `${stamp}-${direction === 'in' ? 'entrante' : 'saliente'}-${safePeer}`);
-    mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+    const name = `${stamp}-${direction === 'in' ? 'entrante' : 'saliente'}-${safePeer}`;
+    mkdirSync(baseDir, { recursive: true, mode: 0o700 });
+    let dir = path.resolve(baseDir, name);
+    for (let n = 2; existsSync(dir); n++) dir = path.resolve(baseDir, `${name}-${n}`); // nunca sobrescribir
+    mkdirSync(dir, { mode: 0o700 });
+    this.dir = dir;
     const t0 = now.getTime();
     this.local = new ChannelWriter(path.join(this.dir, 'local.wav'), t0);
     this.remote = new ChannelWriter(path.join(this.dir, 'remote.wav'), t0);

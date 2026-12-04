@@ -61,3 +61,20 @@ test('whisperArgs añade prompt y VAD solo si se configuran', async () => {
   assert.deepEqual(full.slice(full.indexOf('--prompt'), full.indexOf('--prompt') + 2), ['--prompt', 'Hola']);
   assert.ok(full.includes('--vad') && full.includes('v.bin'));
 });
+
+test('CallRecorder no sobrescribe y no escribe más audio que tiempo real', () => {
+  const base = mkdtempSync(path.join(os.tmpdir(), 'rec-'));
+  try {
+    const a = new CallRecorder(base, 'sip:100@example.com', 'out');
+    const b = new CallRecorder(base, 'sip:100@example.com', 'out');
+    assert.notEqual(a.dir, b.dir);
+    for (let i = 0; i < 500; i++) a.remote.write(Buffer.alloc(320, 1)); // 10 s de audio en un instante
+    a.local.write(Buffer.alloc(320));
+    const info = a.close();
+    b.close();
+    const wav = readFileSync(path.join(info.dir, 'remote.wav'));
+    assert.ok((wav.length - 44) / 2 <= 16000 * 1.1, `escribió ${(wav.length - 44) / 32000} s`);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
