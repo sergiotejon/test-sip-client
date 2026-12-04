@@ -1,0 +1,69 @@
+// Micrófono y altavoz del sistema en PCM s16le mono a 8 kHz, a través de procesos externos:
+// pw-cat (PipeWire) o arecord/aplay (ALSA).
+
+import { spawn, type ChildProcess } from 'node:child_process';
+import { EventEmitter } from 'node:events';
+import { SAMPLES_PER_PACKET } from './rtp.ts';
+
+export type AudioBackend = 'pw' | 'alsa';
+
+const FRAME_BYTES = SAMPLES_PER_PACKET * 2;
+
+function commands(backend: AudioBackend): { rec: [string, string[]]; play: [string, string[]] } {
+  if (backend === 'alsa') {
+    const args = ['-q', '-t', 'raw', '-f', 'S16_LE', '-r', '8000', '-c', '1'];
+    return { rec: ['arecord', args], play: ['aplay', args] };
+  }
+  const args = ['--raw', '--format', 's16', '--rate', '8000', '--channels', '1', '--latency', '20ms'];
+  return { rec: ['pw-cat', ['--record', ...args, '-']], play: ['pw-cat', ['--playback', ...args, '-']] };
+}
+
+export interface AudioEvents {
+  /** 20 ms de audio del micrófono (320 bytes PCM s16le). */
+  frame: [pcm: Buffer];
+  error: [err: Error];
+}
+
+export class AudioDevice extends EventEmitter<AudioEvents> {
+  private recorder: ChildProcess | undefined;
+  private player: ChildProcess | undefined;
+  private pending: Buffer = Buffer.alloc(0);
+  private readonly backend: AudioBackend;
+
+  constructor(backend: AudioBackend) {
+    super();
+    this.backend = backend;
+  }
+
+  start(): void {
+    if (this.recorder) return;
+    const { rec, play } = commands(this.backend);
+    this.recorder = spawn(rec[0], rec[1], { stdio: ['ignore', 'pipe', 'ignore'] });
+    this.player = spawn(play[0], play[1], { stdio: ['pipe', 'ignore', 'ignore'] });
+    for (const proc of [this.recorder, this.player]) {
+      proc.on('error', (err) => this.emit('error', err));
+    }
+    this.player.stdin?.on('error', () => {}); // el reproductor puede cerrarse antes que nosotros
+    this.recorder.stdout?.on('data', (chunk: Buffer) => {
+      this.pending = this.pending.length ? Buffer.concat([this.pending, chunk]) : chunk;
+      while (this.pending.length >= FRAME_BYTES) {
+        this.emit('frame', this.pending.subarray(0, FRAME_BYTES));
+        this.pending = this.pending.subarray(FRAME_BYTES);
+      }
+    });
+  }
+
+  play(pcm: Buffer): void {
+    const stdin = this.player?.stdin;
+    if (stdin && !stdin.destroyed && stdin.writableLength < 16000) stdin.write(pcm); // descarta si se acumula > 0,5 s
+  }
+
+  stop(): void {
+    this.recorder?.kill();
+    this.player?.stdin?.end();
+    this.player?.kill();
+    this.recorder = undefined;
+    this.player = undefined;
+    this.pending = Buffer.alloc(0);
+  }
+}

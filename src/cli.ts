@@ -1,0 +1,132 @@
+// Softphone de terminal. Uso: npm start
+
+import readline from 'node:readline';
+import { loadConfig } from './config.ts';
+import { Phone } from './phone.ts';
+
+const cfg = await loadConfig();
+const phone = new Phone(cfg);
+
+const rl = readline.createInterface({ input: process.stdin, output: process.stdout, prompt: '📞 > ' });
+
+function log(msg: string): void {
+  const time = new Date().toLocaleTimeString('es-ES');
+  readline.clearLine(process.stdout, 0);
+  readline.cursorTo(process.stdout, 0);
+  console.log(`[${time}] ${msg}`);
+  rl.prompt(true);
+}
+
+const peerName = (uri: string) => uri.replace(/^sip:/, '').replace(/@.*$/, '');
+const duration = (from?: Date) => (from ? `${Math.round((Date.now() - from.getTime()) / 1000)} s` : '');
+
+let lastRegistered = false;
+phone.on('registered', (expires) => {
+  if (!lastRegistered) log(`✅ Registrado como ${cfg.user}@${cfg.domain} (renovación cada ${expires} s)`);
+  lastRegistered = true;
+});
+phone.on('register-failed', (reason) => {
+  lastRegistered = false;
+  log(`❌ Registro fallido: ${reason}. Reintento en 30 s`);
+});
+phone.on('incoming', (call) => log(`🔔 Llamada entrante de ${peerName(call.peer)}  →  "contestar" o "rechazar"`));
+phone.on('progress', (_call, status, reason) => log(`… ${status} ${reason}`));
+phone.on('answered', (call) => log(`🟢 En llamada con ${peerName(call.peer)}`));
+phone.on('media', (_call, m) => log(`🔊 Audio ${m.codec} con ${m.address}:${m.port}`));
+phone.on('ended', (call, reason) => {
+  const s = phone.stats;
+  log(`🔴 Fin de la llamada (${reason}) ${duration(call.answeredAt)}  [RTP enviados ${s.sent}, recibidos ${s.received}]`);
+});
+phone.on('trace', (dir, text) => {
+  if (cfg.trace) log(`${dir === 'in' ? '<<<' : '>>>'}\n${text.trimEnd()}\n`);
+});
+phone.on('error', (err) => log(`⚠️  ${err.message}`));
+
+const HELP = `Comandos:
+  llamar <número>   (o: call, c)  llama, p. ej. "llamar 600123456"
+  contestar         (o: answer, a)
+  rechazar          (o: reject, r)
+  colgar            (o: hangup, h)  cuelga o cancela
+  dtmf <dígitos>    (o: d)          envía tonos, p. ej. "dtmf 1#"
+  estado            (o: status, s)
+  traza             activa o desactiva la traza SIP
+  salir             (o: quit, q)`;
+
+async function shutdown(): Promise<void> {
+  log('Dándome de baja…');
+  await phone.stop();
+  rl.close();
+  process.exit(0);
+}
+
+rl.on('line', async (line) => {
+  const [cmd = '', ...rest] = line.trim().split(/\s+/);
+  const arg = rest.join('');
+  try {
+    switch (cmd.toLowerCase()) {
+      case '':
+        break;
+      case 'llamar': case 'call': case 'c':
+        if (!arg) throw new Error('Falta el número');
+        phone.dial(arg);
+        log(`📲 Llamando a ${arg}…`);
+        break;
+      case 'contestar': case 'answer': case 'a':
+        phone.answer();
+        break;
+      case 'rechazar': case 'reject': case 'r':
+        phone.reject();
+        break;
+      case 'colgar': case 'hangup': case 'h':
+        phone.hangup();
+        break;
+      case 'dtmf': case 'd':
+        await phone.dtmf(arg);
+        log(`🔢 Enviado ${arg}`);
+        break;
+      case 'estado': case 'status': case 's': {
+        const call = phone.ua.call;
+        const s = phone.stats;
+        log(
+          `Registro: ${phone.ua.registered ? 'sí' : 'no'} · IP local ${cfg.localIp}:${cfg.sipPort} · proxy ${cfg.proxyHost}:${cfg.proxyPort}\n` +
+            (call
+              ? `Llamada ${call.direction === 'in' ? 'entrante' : 'saliente'} con ${peerName(call.peer)}: ${call.state} ${duration(call.answeredAt)} · ${s.codec} · RTP ${s.sent}↑ ${s.received}↓`
+              : 'Sin llamada'),
+        );
+        break;
+      }
+      case 'traza':
+        cfg.trace = !cfg.trace;
+        log(`Traza SIP ${cfg.trace ? 'activada' : 'desactivada'}`);
+        break;
+      case 'salir': case 'quit': case 'q':
+        await shutdown();
+        break;
+      case 'ayuda': case 'help': case '?':
+        log(HELP);
+        break;
+      default:
+        log(`Comando desconocido: ${cmd}. Escribe "ayuda".`);
+    }
+  } catch (err) {
+    log(`⚠️  ${(err as Error).message}`);
+  }
+});
+
+rl.on('SIGINT', () => void shutdown());
+process.on('SIGTERM', () => void shutdown());
+
+log(`Arrancando: ${cfg.user}@${cfg.domain} vía ${cfg.proxyHost}:${cfg.proxyPort}, IP local ${cfg.localIp}`);
+try {
+  await phone.start();
+} catch (err) {
+  const e = err as NodeJS.ErrnoException;
+  if (e.code === 'EADDRINUSE') {
+    log(`❌ Puerto ocupado (SIP ${cfg.sipPort} o RTP ${cfg.rtpPort}): ¿hay otra instancia en marcha? Ciérrala o cambia SIP_PORT/RTP_PORT.`);
+  } else {
+    log(`❌ No se pudo arrancar: ${e.message}`);
+  }
+  process.exit(1);
+}
+log(HELP);
+rl.prompt();

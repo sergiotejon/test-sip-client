@@ -1,0 +1,19 @@
+{
+  "name": "test-sip-client",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Softphone SIP mínimo en TypeScript para Node: SIP/UDP, G.711 y DTMF, sin dependencias en ejecución",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env src/cli.ts",
+    "test": "node --test test/",
+    "typecheck": "tsc"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
+  }
+}
