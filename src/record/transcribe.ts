@@ -4,7 +4,7 @@
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { frameRms, isEcho, samplesToMs, speechSpans } from './vad.ts';
+import { frameRms, isEcho, samplesToMs, speechSpans, type VadOptions } from './vad.ts';
 
 export interface WhisperOptions {
   cmd: string;
@@ -15,6 +15,10 @@ export interface WhisperOptions {
   prompt?: string;
   /** Modelo Silero VAD de whisper.cpp: solo transcribe los tramos con voz. */
   vadModel?: string;
+  /** Ajustes de la detección de voz propia (para experimentar). */
+  vad?: Partial<VadOptions>;
+  /** Iguala el volumen de cada tramo antes de pasarlo a Whisper (por defecto, sí). */
+  normalize?: boolean;
 }
 
 export function whisperArgs(opts: WhisperOptions, files: string[]): string[] {
@@ -56,7 +60,7 @@ const HALLUCINATIONS =
 export function isNoise(text: string): boolean {
   const t = text.trim();
   if (/^\[.*\]$|^\(.*\)$|^\*.*\*$/.test(t)) return true; // [BLANK_AUDIO], (música)…
-  if (HALLUCINATIONS.test(t)) return true;
+  if (HALLUCINATIONS.test(t.replace(/^[¡¿\s]+|[!?\s]+$/g, ''))) return true; // «¡Gracias!»
   const letters = t.replace(/[^\p{L}\p{N}]/gu, '').toLowerCase();
   return letters.length <= 1 || /^(e+h*|é+|a+h*|m+|h?u+m*|ah+|oh+)$/.test(letters); // «É...», «Eh», «Mmm»
 }
@@ -104,7 +108,7 @@ export async function transcribeRecording(
     for (const speaker of ['local', 'remote'] as const) {
       const audio = pcm[speaker];
       if (!audio) continue;
-      let spans = speechSpans(audio);
+      let spans = speechSpans(audio, opts.vad);
       // El micro del PC capta lo que suena por los altavoces: esos tramos no son tuyos.
       if (speaker === 'local' && rms.remote.length) {
         const kept = spans.filter((s) => !isEcho(s, rms.local, rms.remote));
@@ -115,7 +119,8 @@ export async function transcribeRecording(
       // Cada tramo con voz va en su propio WAV: así cada frase conserva su hora real.
       const files = spans.map((span, i) => {
         const file = path.join(segDir, `${speaker}-${String(i).padStart(4, '0')}.wav`);
-        writeWav(file, audio.subarray(span.start * 2, span.end * 2));
+        const chunk = audio.subarray(span.start * 2, span.end * 2);
+        writeWav(file, opts.normalize === false ? chunk : normalize(chunk));
         return file;
       });
       await run(opts.cmd, whisperArgs(opts, files));
@@ -140,6 +145,25 @@ export async function transcribeRecording(
     JSON.stringify({ language: opts.language, model: path.basename(opts.model), segments: sorted }, null, 2) + '\n',
   );
   return { file, text, segments: sorted, echoDropped };
+}
+
+/** Lleva el tramo a un nivel de voz estándar (~-20 dBFS RMS), sin pasarse de x8 ni saturar. */
+export function normalize(pcm: Buffer, targetRms = 3300, maxGain = 8): Buffer {
+  const n = pcm.length >> 1;
+  if (n === 0) return pcm;
+  let sum = 0;
+  let peak = 1;
+  for (let i = 0; i < n; i++) {
+    const v = pcm.readInt16LE(i * 2);
+    sum += v * v;
+    peak = Math.max(peak, Math.abs(v));
+  }
+  const rms = Math.sqrt(sum / n) || 1;
+  const gain = Math.min(maxGain, targetRms / rms, 32000 / peak);
+  if (gain <= 1.05 && gain >= 0.95) return pcm;
+  const out = Buffer.alloc(pcm.length);
+  for (let i = 0; i < n; i++) out.writeInt16LE(Math.round(pcm.readInt16LE(i * 2) * gain), i * 2);
+  return out;
 }
 
 function writeWav(file: string, pcm: Buffer): void {

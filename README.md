@@ -85,14 +85,23 @@ npm run whisper:model           # descarga el modelo recomendado en ~/.local/sha
                                 # y dice la línea WHISPER_MODEL=… para .env
 ```
 
-`npm run whisper:model -- small`, `-- medium` o `-- vad` descargan las otras opciones. `WHISPER_DIR` cambia la carpeta de destino.
+`npm run whisper:model -- large-v3`, `-- small`, `-- medium` o `-- vad` descargan las otras opciones. `WHISPER_DIR` cambia la carpeta de destino.
 
 Modelos probados con una llamada real en español, en CPU de 4 núcleos y sin GPU (17 s de audio):
 
 | Modelo | Tamaño | Tiempo | Resultado |
 |---|---|---|---|
 | `ggml-small.bin` | 470 MB | 2 s | Falla nombres propios y frases cortas. |
-| `ggml-large-v3-turbo-q5_0.bin` | 575 MB | 2-3 s | **Recomendado**: acierta nombres y frases. |
+| `ggml-large-v3-turbo-q5_0.bin` | 575 MB | 2-3 s | **Buen equilibrio**: acierta nombres y frases. Es el que descarga `npm run whisper:model`. |
+
+Con una llamada de 60 s, grabada con un micrófono de webcam y con el canal del móvil a poco volumen:
+
+| Modelo | Tamaño | Tiempo | Resultado |
+|---|---|---|---|
+| `large-v3-turbo` q5_0 | 575 MB | ~10 s | Más errores en frases cortas y con poco volumen |
+| `large-v3` q5_0 | 1,1 GB | ~15 s | **El mejor en español**: menos errores y mejor puntuación. `npm run whisper:model -- large-v3` |
+
+El límite real lo pone el audio: la voz telefónica a 8 kHz, un micrófono lejos de la boca o la otra persona a poco volumen. Unos auriculares con micrófono mejoran la transcripción más que un modelo mayor.
 
 Opciones:
 
@@ -136,7 +145,8 @@ npm run typecheck  # tsc
 - Sin STUN ni ICE. Con `SIP_NAT=auto` se supone que el router conserva el puerto RTP.
 - Sin DNS NAPTR/SRV: el proxy se resuelve por registro A.
 - Una llamada a la vez. Sin espera, transferencia ni conferencia.
-- El colchón contra el jitter es fijo (60 ms) y no se adapta a la red. Tampoco hay cancelación de eco: usa auriculares.
+- La cancelación de eco solo funciona con PipeWire. Con ALSA, usa auriculares.
+- El colchón de recepción es fijo (120 ms) y no se adapta a la red.
 - La transcripción se hace al colgar, no en directo. El audio telefónico (8 kHz) limita la precisión, y Whisper puede inventar frases en los silencios largos.
 
 ## Licencia

@@ -77,6 +77,8 @@ export interface RecordingInfo {
   direction: 'in' | 'out';
   startedAt: string;
   endedAt?: string;
+  /** Estadísticas de red y audio de la llamada, para diagnosticar. */
+  stats?: object;
 }
 
 export class CallRecorder {
@@ -102,7 +104,8 @@ export class CallRecorder {
     this.info = { dir: this.dir, peer: safePeer, direction, startedAt: now.toISOString() };
   }
 
-  close(): RecordingInfo {
+  close(stats?: object): RecordingInfo {
+    if (stats) this.info.stats = stats;
     this.local.close();
     this.remote.close();
     this.info.endedAt = new Date().toISOString();

@@ -72,7 +72,7 @@ test('CallRecorder no sobrescribe y no escribe más audio que tiempo real', () =
 
 test('isNoise descarta alucinaciones típicas y muletillas sueltas', async () => {
   const { isNoise } = await import('../src/record/transcribe.ts');
-  for (const t of ['Gracias.', 'Aplausos', '[BLANK_AUDIO]', '(música)', 'É...', 'Eh', 'Subtítulos realizados por la comunidad de Amara.org'])
+  for (const t of ['Gracias.', '¡Gracias!', 'Aplausos', '[BLANK_AUDIO]', '(música)', 'É...', 'Eh', 'Subtítulos realizados por la comunidad de Amara.org'])
     assert.equal(isNoise(t), true, t);
   for (const t of ['Sí.', 'Vale, te llamo luego.', 'El tiempo.']) assert.equal(isNoise(t), false, t);
 });

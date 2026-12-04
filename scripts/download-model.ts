@@ -1,6 +1,6 @@
 // Descarga un modelo de whisper.cpp desde Hugging Face. Sin dependencias.
 // Uso: npm run whisper:model [-- <modelo>] [-- --vad]
-//   modelo: turbo (por defecto), small, medium o vad (Silero VAD)
+//   modelo: turbo (por defecto), large-v3, small, medium o vad (Silero VAD)
 // Destino: $WHISPER_DIR o ~/.local/share/whisper
 
 import { createWriteStream, existsSync, mkdirSync, renameSync, statSync } from 'node:fs';
@@ -14,6 +14,11 @@ const MODELS: Record<string, { file: string; url: string; bytes: number }> = {
     file: 'ggml-large-v3-turbo-q5_0.bin',
     url: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin',
     bytes: 574_041_195,
+  },
+  'large-v3': {
+    file: 'ggml-large-v3-q5_0.bin',
+    url: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-q5_0.bin',
+    bytes: 1_081_140_203,
   },
   small: {
     file: 'ggml-small.bin',

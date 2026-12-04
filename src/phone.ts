@@ -4,7 +4,7 @@
 import { EventEmitter } from 'node:events';
 import { AudioDevice } from './media/audio.ts';
 import { AEC_SINK, AEC_SOURCE, EchoCanceller } from './media/aec.ts';
-import { MediaClock } from './media/clock.ts';
+import { MediaClock, type MediaStats } from './media/clock.ts';
 import { decode, encode, type G711Codec } from './media/g711.ts';
 import { RtpSession } from './media/rtp.ts';
 import { CallRecorder, type RecordingInfo } from './record/recorder.ts';
@@ -155,25 +155,18 @@ export class Phone extends EventEmitter<PhoneEvents> {
 
   private stopRecording(): void {
     if (!this.recorder) return;
-    const info = this.recorder.close();
+    const info = this.recorder.close({ ...this.stats });
     this.recorder = undefined;
     this.emit('recorded', info);
   }
 
-  get stats(): { sent: number; received: number; codec: G711Codec; underruns: number; dropped: number } {
-    return {
-      sent: this.rtp.sent,
-      received: this.rtp.received,
-      codec: this.codec,
-      underruns: this.clock.underruns,
-      dropped: this.clock.dropped,
-    };
+  get stats(): { sent: number; received: number; codec: G711Codec } & MediaStats {
+    return { sent: this.rtp.sent, received: this.rtp.received, codec: this.codec, ...this.clock.stats };
   }
 
   private resetCounters(): void {
     this.rtp.resetCounters();
-    this.clock.underruns = 0;
-    this.clock.dropped = 0;
+    this.clock.resetStats();
   }
 
   private startMedia(media: RemoteMedia): void {

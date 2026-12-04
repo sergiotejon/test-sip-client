@@ -24,11 +24,12 @@ function commands(backend: AudioBackend, targets: AudioTargets): { rec: [string,
   }
   // pw-cat escribe en stdout con búfer de stdio: sin stdbuf entrega bloques de 4096 bytes cada 256 ms
   // y el RTP sale a ráfagas, que el otro extremo oye como voz robótica.
-  const args = ['--raw', '--format', 's16', '--rate', '8000', '--channels', '1', '--latency', '40ms'];
+  const args = ['--raw', '--format', 's16', '--rate', '8000', '--channels', '1'];
   const target = (name?: string) => (name ? ['--target', name] : []);
   return {
-    rec: ['stdbuf', ['-o0', 'pw-cat', '--record', ...target(targets.source), ...args, '-']],
-    play: ['stdbuf', ['-i0', 'pw-cat', '--playback', ...target(targets.sink), ...args, '-']],
+    rec: ['stdbuf', ['-o0', 'pw-cat', '--record', ...target(targets.source), ...args, '--latency', '20ms', '-']],
+    // Más margen al reproducir: su búfer es el colchón contra el jitter de la red.
+    play: ['stdbuf', ['-i0', 'pw-cat', '--playback', ...target(targets.sink), ...args, '--latency', '60ms', '-']],
   };
 }
 
