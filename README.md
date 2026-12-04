@@ -11,6 +11,19 @@ Es un proyecto de prueba: un MVP para entender SIP de cerca, no un softphone de 
 - **NAT:** opcional. Con `SIP_NAT=auto` anuncia la dirección que ve el servidor (`received`/`rport`) y manda keep-alives.
 - **Audio:** G.711 A-law y µ-law en paquetes RTP de 20 ms, y DTMF RFC 4733.
 - **Dispositivos de audio:** PipeWire (`pw-cat`) o ALSA (`arecord`/`aplay`).
+- **Grabación y transcripción opcionales:** se activan en cada llamada con `grabar`. Se guarda un WAV por interlocutor y, al colgar, se transcribe en local con [whisper.cpp](https://github.com/ggml-org/whisper.cpp), indicando quién dijo qué.
+
+## Requisitos
+
+No hay dependencias de npm para ejecutarlo: `npm install` solo instala TypeScript y los tipos para desarrollar. Lo que sí necesita del sistema:
+
+| Para qué | Qué | Cómo |
+|---|---|---|
+| Ejecutar | Node ≥ 24 | ejecuta TypeScript sin compilar |
+| Audio (PipeWire, por defecto) | `pw-cat` y `stdbuf` | `pipewire` y `coreutils`; ya vienen en casi todas las distribuciones Linux de escritorio |
+| Audio (ALSA) | `arecord` y `aplay` | `alsa-utils`; con `AUDIO_BACKEND=alsa` |
+| Transcripción (opcional) | `whisper-cli` | `brew install whisper-cpp`, o compílalo desde [whisper.cpp](https://github.com/ggml-org/whisper.cpp) |
+| Transcripción (opcional) | un modelo ggml | `npm run whisper:model` |
 
 ## Uso
 
@@ -20,12 +33,55 @@ npm start
 ```
 
 ```
-llamar <número|sip:uri>   contestar   rechazar   colgar   dtmf 1#   estado   traza   salir
+llamar <número|sip:uri>   contestar   rechazar   colgar   dtmf 1#   grabar   transcribir <carpeta>   estado   traza   salir
 ```
 
 Un número sin `sip:` se marca como `sip:<número>@<SIP_DOMAIN>`.
 
 Las variables están documentadas en [`.env.example`](.env.example). Hay un ejemplo de configuración para una línea de Movistar con router HGU en [`docs/movistar.md`](docs/movistar.md).
+
+## Grabación y transcripción
+
+Nada se graba por defecto. `grabar` activa la grabación de la llamada en curso, o de la siguiente si no hay ninguna. Se desactiva sola al colgar.
+
+**Avisa a la otra persona de que se graba.** Grabar o transcribir una conversación con terceros puede requerir informarles o tener una base legal, según dónde estés.
+
+Cada grabación crea una carpeta en `recordings/` (no se sube a git) con:
+
+- `local.wav` y `remote.wav`: un canal por interlocutor, PCM mono a 16 kHz, alineados en el tiempo.
+- `meta.json`: datos de la llamada.
+- `transcript.md`: la transcripción, si Whisper está configurado.
+
+```text
+[00:00] Tú: Hola, ¿qué tal?
+[00:02] Interlocutor: Muy bien, gracias.
+```
+
+Todo se procesa en el equipo: el audio no sale a ningún servicio externo. Para activarlo:
+
+```bash
+brew install whisper-cpp        # o compílalo desde el repo de whisper.cpp; da el binario whisper-cli
+npm run whisper:model           # descarga el modelo recomendado en ~/.local/share/whisper
+                                # y dice la línea WHISPER_MODEL=… para .env
+```
+
+`npm run whisper:model -- small`, `-- medium` o `-- vad` descargan las otras opciones. `WHISPER_DIR` cambia la carpeta de destino.
+
+Modelos probados con una llamada real en español, en CPU de 4 núcleos y sin GPU (17 s de audio):
+
+| Modelo | Tamaño | Tiempo | Resultado |
+|---|---|---|---|
+| `ggml-small.bin` | 470 MB | 2 s | Falla nombres propios y frases cortas. |
+| `ggml-large-v3-turbo-q5_0.bin` | 575 MB | 2-3 s | **Recomendado**: acierta nombres y frases. |
+
+Opciones:
+
+- `WHISPER_PROMPT`: texto de contexto, por ejemplo `Conversación telefónica en español.` o nombres que van a salir. Mejora la puntuación y el vocabulario.
+- `WHISPER_VAD_MODEL`: modelo Silero VAD (`ggml-silero-v5.1.2.bin` del repo `ggml-org/whisper-vad`). Quita frases inventadas en los silencios, pero en whisper.cpp 1.9 desplaza las marcas de tiempo y desordena quién habla. No está activado por defecto.
+
+Para volver a transcribir una grabación: `npm run transcribe -- recordings/<carpeta>`.
+
+**Al probar con dos teléfonos en la misma habitación,** cada micrófono capta también la voz de la otra persona, y esa frase sale en los dos canales. Usa auriculares, o pon los teléfonos en sitios distintos.
 
 ## Desarrollo
 
@@ -44,8 +100,12 @@ npm run typecheck  # tsc
 | `src/media/rtp.ts` | RTP y DTMF RFC 4733 |
 | `src/media/g711.ts` | Códec G.711 |
 | `src/media/audio.ts` | Micrófono y altavoz por procesos externos |
-| `src/phone.ts` | Une SIP, RTP y audio |
+| `src/record/recorder.ts` | Grabación en dos WAV alineados |
+| `src/record/transcribe.ts` | Transcripción con whisper.cpp por canal |
+| `src/phone.ts` | Une SIP, RTP, audio y grabación |
+| `src/media/clock.ts` | Reloj de 20 ms: envía RTP a ritmo fijo y reproduce con colchón |
 | `src/cli.ts` | Línea de comandos |
+| `scripts/download-model.ts` | Descarga de modelos de whisper.cpp |
 
 ## Límites
 
@@ -54,7 +114,8 @@ npm run typecheck  # tsc
 - Sin STUN ni ICE. Con `SIP_NAT=auto` se supone que el router conserva el puerto RTP.
 - Sin DNS NAPTR/SRV: el proxy se resuelve por registro A.
 - Una llamada a la vez. Sin espera, transferencia ni conferencia.
-- Sin jitter buffer ni cancelación de eco: usa auriculares.
+- El colchón contra el jitter es fijo (60 ms) y no se adapta a la red. Tampoco hay cancelación de eco: usa auriculares.
+- La transcripción se hace al colgar, no en directo. El audio telefónico (8 kHz) limita la precisión, y Whisper puede inventar frases en los silencios largos.
 
 ## Licencia
 

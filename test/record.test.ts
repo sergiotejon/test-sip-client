@@ -1,0 +1,63 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { CallRecorder, upsample2x } from '../src/record/recorder.ts';
+import { formatTranscript, parseWhisperJson } from '../src/record/transcribe.ts';
+
+test('upsample2x duplica muestras interpolando', () => {
+  const pcm = Buffer.alloc(4);
+  pcm.writeInt16LE(0, 0);
+  pcm.writeInt16LE(100, 2);
+  const out = upsample2x(pcm);
+  assert.deepEqual([0, 1, 2, 3].map((i) => out.readInt16LE(i * 2)), [0, 50, 100, 100]);
+});
+
+test('CallRecorder escribe dos WAV válidos y limpia el nombre del interlocutor', () => {
+  const base = mkdtempSync(path.join(os.tmpdir(), 'rec-'));
+  try {
+    const rec = new CallRecorder(base, 'sip:../../etc/passwd@evil', 'in');
+    rec.local.write(Buffer.alloc(320));
+    rec.remote.write(Buffer.alloc(320));
+    const info = rec.close();
+    assert.equal(path.dirname(info.dir), base);
+    assert.doesNotMatch(path.basename(info.dir), /[/.]/);
+    assert.deepEqual(readdirSync(info.dir).sort(), ['local.wav', 'meta.json', 'remote.wav']);
+    const wav = readFileSync(path.join(info.dir, 'local.wav'));
+    assert.equal(wav.toString('ascii', 0, 4), 'RIFF');
+    assert.equal(wav.readUInt32LE(24), 16000);
+    assert.equal(wav.readUInt32LE(40), wav.length - 44);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('parseWhisperJson y formatTranscript intercalan por tiempo y quitan marcas', () => {
+  const local = parseWhisperJson(
+    JSON.stringify({ transcription: [{ offsets: { from: 0, to: 1500 }, text: ' Hola, ¿qué tal?' }, { offsets: { from: 9000, to: 9500 }, text: ' [BLANK_AUDIO]' }] }),
+    'local',
+  );
+  const remote = parseWhisperJson(JSON.stringify({ transcription: [{ offsets: { from: 2000, to: 4000 }, text: ' Muy bien.' }] }), 'remote');
+  assert.equal(formatTranscript([...remote, ...local]), '[00:00] Tú: Hola, ¿qué tal?\n[00:02] Interlocutor: Muy bien.');
+});
+
+test('isSilent distingue silencio de voz', async () => {
+  const { isSilent } = await import('../src/record/transcribe.ts');
+  const silent = Buffer.alloc(44 + 32000);
+  assert.equal(isSilent(silent), true);
+  const tone = Buffer.alloc(44 + 32000);
+  for (let i = 0; i < 16000; i++) tone.writeInt16LE(Math.round(Math.sin(i / 5) * 5000), 44 + i * 2);
+  assert.equal(isSilent(tone), false);
+});
+
+test('whisperArgs añade prompt y VAD solo si se configuran', async () => {
+  const { whisperArgs } = await import('../src/record/transcribe.ts');
+  const base = { cmd: 'whisper-cli', model: 'm.bin', language: 'es', threads: 2 };
+  const plain = whisperArgs(base, 'a.wav', 'a');
+  assert.ok(!plain.includes('--prompt') && !plain.includes('--vad'));
+  assert.deepEqual(plain.slice(-2), ['-f', 'a.wav']);
+  const full = whisperArgs({ ...base, prompt: 'Hola', vadModel: 'v.bin' }, 'a.wav', 'a');
+  assert.deepEqual(full.slice(full.indexOf('--prompt'), full.indexOf('--prompt') + 2), ['--prompt', 'Hola']);
+  assert.ok(full.includes('--vad') && full.includes('v.bin'));
+});

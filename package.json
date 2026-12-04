@@ -3,13 +3,15 @@
   "version": "0.1.0",
   "private": true,
   "license": "MIT",
-  "description": "Softphone SIP mínimo en TypeScript para Node: SIP/UDP, G.711 y DTMF, sin dependencias en ejecución",
+  "description": "Softphone SIP mínimo en TypeScript para Node: SIP/UDP, G.711, DTMF y transcripción local con whisper.cpp, sin dependencias en ejecución",
   "type": "module",
   "engines": {
     "node": ">=24"
   },
   "scripts": {
     "start": "node --env-file-if-exists=.env src/cli.ts",
+    "transcribe": "node --env-file-if-exists=.env src/transcribe-cli.ts",
+    "whisper:model": "node scripts/download-model.ts",
     "test": "node --test test/",
     "typecheck": "tsc"
   },

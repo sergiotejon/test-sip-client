@@ -11,11 +11,17 @@ const FRAME_BYTES = SAMPLES_PER_PACKET * 2;
 
 function commands(backend: AudioBackend): { rec: [string, string[]]; play: [string, string[]] } {
   if (backend === 'alsa') {
-    const args = ['-q', '-t', 'raw', '-f', 'S16_LE', '-r', '8000', '-c', '1'];
+    // Periodos de 20 ms: sin ellos arecord entrega bloques de 128 ms.
+    const args = ['-q', '-t', 'raw', '-f', 'S16_LE', '-r', '8000', '-c', '1', '--period-time=20000', '--buffer-time=80000'];
     return { rec: ['arecord', args], play: ['aplay', args] };
   }
-  const args = ['--raw', '--format', 's16', '--rate', '8000', '--channels', '1', '--latency', '20ms'];
-  return { rec: ['pw-cat', ['--record', ...args, '-']], play: ['pw-cat', ['--playback', ...args, '-']] };
+  // pw-cat escribe en stdout con búfer de stdio: sin stdbuf entrega bloques de 4096 bytes cada 256 ms
+  // y el RTP sale a ráfagas, que el otro extremo oye como voz robótica.
+  const args = ['--raw', '--format', 's16', '--rate', '8000', '--channels', '1', '--latency', '40ms'];
+  return {
+    rec: ['stdbuf', ['-o0', 'pw-cat', '--record', ...args, '-']],
+    play: ['stdbuf', ['-i0', 'pw-cat', '--playback', ...args, '-']],
+  };
 }
 
 export interface AudioEvents {

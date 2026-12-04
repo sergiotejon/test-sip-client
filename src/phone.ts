@@ -3,33 +3,65 @@
 
 import { EventEmitter } from 'node:events';
 import { AudioDevice } from './media/audio.ts';
+import { MediaClock } from './media/clock.ts';
 import { decode, encode, type G711Codec } from './media/g711.ts';
 import { RtpSession } from './media/rtp.ts';
+import { CallRecorder, type RecordingInfo } from './record/recorder.ts';
 import type { RemoteMedia } from './media/sdp.ts';
 import { UserAgent, type CallInfo, type UaEvents } from './sip/ua.ts';
 import type { AppConfig } from './config.ts';
 
-export class Phone extends EventEmitter<UaEvents> {
+export interface PhoneEvents extends UaEvents {
+  recording: [on: boolean];
+  recorded: [info: RecordingInfo];
+}
+
+export class Phone extends EventEmitter<PhoneEvents> {
   readonly ua: UserAgent;
   private readonly rtp: RtpSession;
   private readonly audio: AudioDevice;
+  private readonly clock: MediaClock;
   private codec: G711Codec = 'PCMA';
   private audioOn = false;
+  private recorder: CallRecorder | undefined;
+  /** Grabar la próxima llamada (o la actual). Se apaga al terminar cada llamada. */
+  private recordWanted = false;
+  private readonly recordingsDir: string;
 
   constructor(cfg: AppConfig) {
     super();
     this.ua = new UserAgent(cfg);
     this.rtp = new RtpSession(cfg.rtpPort, cfg.localIp);
     this.audio = new AudioDevice(cfg.audioBackend);
+    this.recordingsDir = cfg.recordingsDir;
 
-    this.audio.on('frame', (pcm) => this.rtp.sendAudio(encode(this.codec, pcm)));
+    // El reloj de medios marca el ritmo: un paquete RTP cada 20 ms y reproducción con colchón.
+    this.clock = new MediaClock(
+      (pcm) => this.rtp.sendAudio(encode(this.codec, pcm)),
+      (pcm) => this.audio.play(pcm),
+    );
+    this.audio.on('frame', (pcm) => {
+      this.clock.pushCaptured(pcm);
+      this.recorder?.local.write(pcm);
+    });
     this.audio.on('error', (err) => this.emit('error', err));
-    this.rtp.on('audio', (payload) => this.audio.play(decode(this.codec, payload)));
+    this.rtp.on('audio', (payload) => {
+      const pcm = decode(this.codec, payload);
+      this.clock.pushReceived(pcm);
+      this.recorder?.remote.write(pcm);
+    });
     this.rtp.on('error', (err) => this.emit('error', err));
 
     this.ua.on('media', (call, media) => this.startMedia(media));
-    this.ua.on('ended', () => this.stopMedia());
-    this.ua.on('incoming', () => this.rtp.resetCounters());
+    this.ua.on('ended', () => {
+      this.stopMedia();
+      this.stopRecording();
+      this.recordWanted = false;
+    });
+    this.ua.on('answered', () => {
+      if (this.recordWanted) this.startRecording();
+    });
+    this.ua.on('incoming', () => this.resetCounters());
 
     // Reemite todos los eventos del agente.
     const events: (keyof UaEvents)[] = [
@@ -47,13 +79,14 @@ export class Phone extends EventEmitter<UaEvents> {
 
   async stop(): Promise<void> {
     this.stopMedia();
+    this.stopRecording();
     await this.ua.stop();
     this.rtp.close();
   }
 
   dial(target: string): CallInfo {
     const call = this.ua.dial(target);
-    this.rtp.resetCounters();
+    this.resetCounters();
     return call;
   }
 
@@ -77,8 +110,46 @@ export class Phone extends EventEmitter<UaEvents> {
     }
   }
 
-  get stats(): { sent: number; received: number; codec: G711Codec } {
-    return { sent: this.rtp.sent, received: this.rtp.received, codec: this.codec };
+  /** Activa o desactiva la grabación de la llamada actual (o de la próxima si no hay ninguna). */
+  setRecording(on: boolean): void {
+    this.recordWanted = on;
+    const call = this.ua.call;
+    if (on && call?.state === 'active') this.startRecording();
+    if (!on) this.stopRecording();
+    this.emit('recording', on);
+  }
+
+  get recording(): boolean {
+    return this.recordWanted;
+  }
+
+  private startRecording(): void {
+    const call = this.ua.call;
+    if (this.recorder || !call) return;
+    this.recorder = new CallRecorder(this.recordingsDir, call.peer, call.direction);
+  }
+
+  private stopRecording(): void {
+    if (!this.recorder) return;
+    const info = this.recorder.close();
+    this.recorder = undefined;
+    this.emit('recorded', info);
+  }
+
+  get stats(): { sent: number; received: number; codec: G711Codec; underruns: number; dropped: number } {
+    return {
+      sent: this.rtp.sent,
+      received: this.rtp.received,
+      codec: this.codec,
+      underruns: this.clock.underruns,
+      dropped: this.clock.dropped,
+    };
+  }
+
+  private resetCounters(): void {
+    this.rtp.resetCounters();
+    this.clock.underruns = 0;
+    this.clock.dropped = 0;
   }
 
   private startMedia(media: RemoteMedia): void {
@@ -86,11 +157,13 @@ export class Phone extends EventEmitter<UaEvents> {
     this.rtp.setRemote(media.address, media.port, media.payloadType, media.dtmfPayloadType);
     if (!this.audioOn) {
       this.audio.start();
+      this.clock.start();
       this.audioOn = true;
     }
   }
 
   private stopMedia(): void {
+    this.clock.stop();
     this.audio.stop();
     this.audioOn = false;
     this.rtp.reset();

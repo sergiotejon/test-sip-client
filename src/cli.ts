@@ -3,6 +3,7 @@
 import readline from 'node:readline';
 import { loadConfig } from './config.ts';
 import { Phone } from './phone.ts';
+import { transcribeRecording } from './record/transcribe.ts';
 
 const cfg = await loadConfig();
 const phone = new Phone(cfg);
@@ -38,12 +39,39 @@ phone.on('answered', (call) => log(`🟢 En llamada con ${peerName(call.peer)}`)
 phone.on('media', (_call, m) => log(`🔊 Audio ${m.codec} con ${clean(m.address)}:${m.port}`));
 phone.on('ended', (call, reason) => {
   const s = phone.stats;
-  log(`🔴 Fin de la llamada (${clean(reason)}) ${duration(call.answeredAt)}  [RTP enviados ${s.sent}, recibidos ${s.received}]`);
+  log(`🔴 Fin de la llamada (${clean(reason)}) ${duration(call.answeredAt)}  [RTP enviados ${s.sent}, recibidos ${s.received}, huecos ${s.underruns}, descartados ${s.dropped}]`);
 });
 phone.on('trace', (dir, text) => {
   if (cfg.trace) log(`${dir === 'in' ? '<<<' : '>>>'}\n${clean(text, true).trimEnd()}\n`);
 });
 phone.on('error', (err) => log(`⚠️  ${err.message}`));
+phone.on('recording', (on) =>
+  log(
+    on
+      ? `⏺️  Grabación activada${phone.ua.call?.state === 'active' ? '' : ' para la próxima llamada'}. Avisa a la otra persona de que se graba.`
+      : '⏹️  Grabación desactivada',
+  ),
+);
+phone.on('recorded', (info) => {
+  log(`💾 Grabación guardada en ${info.dir}`);
+  void transcribe(info.dir);
+});
+
+async function transcribe(dir: string): Promise<void> {
+  const { model } = cfg.whisper;
+  if (!model) {
+    log('ℹ️  Sin WHISPER_MODEL no se transcribe. Configúralo en .env y usa "transcribir <carpeta>".');
+    return;
+  }
+  log('📝 Transcribiendo con Whisper…');
+  const t0 = Date.now();
+  try {
+    const { file, text } = await transcribeRecording(dir, { ...cfg.whisper, model });
+    log(`📝 Transcripción (${Math.round((Date.now() - t0) / 1000)} s) en ${file}\n${text || '(sin voz detectada)'}`);
+  } catch (err) {
+    log(`⚠️  Transcripción fallida: ${(err as Error).message}`);
+  }
+}
 
 const HELP = `Comandos:
   llamar <número>   (o: call, c)  llama, p. ej. "llamar 600123456"
@@ -52,6 +80,8 @@ const HELP = `Comandos:
   colgar            (o: hangup, h)  cuelga o cancela
   dtmf <dígitos>    (o: d)          envía tonos, p. ej. "dtmf 1#"
   estado            (o: status, s)
+  grabar            activa o desactiva la grabación de esta llamada (o la próxima)
+  transcribir <dir> transcribe una grabación ya guardada
   traza             activa o desactiva la traza SIP
   salir             (o: quit, q)`;
 
@@ -91,13 +121,20 @@ rl.on('line', async (line) => {
         const call = phone.ua.call;
         const s = phone.stats;
         log(
-          `Registro: ${phone.ua.registered ? 'sí' : 'no'} · IP local ${cfg.localIp}:${cfg.sipPort} · proxy ${cfg.proxyHost}:${cfg.proxyPort}\n` +
+          `Registro: ${phone.ua.registered ? 'sí' : 'no'} · grabación ${phone.recording ? 'activada' : 'no'} · IP local ${cfg.localIp}:${cfg.sipPort} · proxy ${cfg.proxyHost}:${cfg.proxyPort}\n` +
             (call
-              ? `Llamada ${call.direction === 'in' ? 'entrante' : 'saliente'} con ${peerName(call.peer)}: ${call.state} ${duration(call.answeredAt)} · ${s.codec} · RTP ${s.sent}↑ ${s.received}↓`
+              ? `Llamada ${call.direction === 'in' ? 'entrante' : 'saliente'} con ${peerName(call.peer)}: ${call.state} ${duration(call.answeredAt)} · ${s.codec} · RTP ${s.sent}↑ ${s.received}↓ · huecos ${s.underruns} · descartados ${s.dropped}`
               : 'Sin llamada'),
         );
         break;
       }
+      case 'grabar': case 'record':
+        phone.setRecording(!phone.recording);
+        break;
+      case 'transcribir': case 'transcribe':
+        if (!arg) throw new Error('Falta la carpeta de la grabación');
+        void transcribe(rest.join(' '));
+        break;
       case 'traza':
         cfg.trace = !cfg.trace;
         log(`Traza SIP ${cfg.trace ? 'activada' : 'desactivada'}`);

@@ -1,12 +1,23 @@
 // Configuración desde variables de entorno (ver .env.example).
 
 import dgram from 'node:dgram';
+import os from 'node:os';
 import type { AudioBackend } from './media/audio.ts';
 import type { UaConfig } from './sip/ua.ts';
 
 export interface AppConfig extends UaConfig {
   audioBackend: AudioBackend;
   trace: boolean;
+  recordingsDir: string;
+  /** Sin modelo no se transcribe: solo se graba. */
+  whisper: {
+    cmd: string;
+    model: string | undefined;
+    language: string;
+    threads: number;
+    prompt: string | undefined;
+    vadModel: string | undefined;
+  };
 }
 
 function hostPort(value: string, defaultPort: number): { host: string; port: number } {
@@ -67,5 +78,14 @@ export async function loadConfig(env = process.env): Promise<AppConfig> {
     userAgent: 'test-sip-client/0.1',
     audioBackend: backend,
     trace: env.SIP_TRACE === '1',
+    recordingsDir: env.RECORDINGS_DIR?.trim() || 'recordings',
+    whisper: {
+      cmd: env.WHISPER_CMD?.trim() || 'whisper-cli',
+      model: env.WHISPER_MODEL?.trim() || undefined,
+      language: env.WHISPER_LANG?.trim() || 'es',
+      threads: int(env, 'WHISPER_THREADS', Math.max(1, os.availableParallelism())),
+      prompt: env.WHISPER_PROMPT?.trim() || undefined,
+      vadModel: env.WHISPER_VAD_MODEL?.trim() || undefined,
+    },
   };
 }
