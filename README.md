@@ -55,3 +55,7 @@ npm run typecheck  # tsc
 - Sin DNS NAPTR/SRV: el proxy se resuelve por registro A.
 - Una llamada a la vez. Sin espera, transferencia ni conferencia.
 - Sin jitter buffer ni cancelación de eco: usa auriculares.
+
+## Licencia
+
+[MIT](LICENSE)

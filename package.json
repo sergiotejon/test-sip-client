@@ -2,6 +2,7 @@
   "name": "test-sip-client",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "description": "Softphone SIP mínimo en TypeScript para Node: SIP/UDP, G.711 y DTMF, sin dependencias en ejecución",
   "type": "module",
   "engines": {
