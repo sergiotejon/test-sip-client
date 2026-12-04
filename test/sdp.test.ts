@@ -21,3 +21,11 @@ test('buildSdp: la respuesta lleva solo el códec y el DTMF elegidos', () => {
   const offer = buildSdp({ address: '192.0.2.10', port: 40000, sessionId: '1', version: 1 });
   assert.deepEqual(parseSdp(offer)?.codec, 'PCMA');
 });
+
+test('parseSdp rechaza puertos y direcciones no válidos', () => {
+  const sdp = (c: string, port: string) => `v=0\r\nc=IN IP4 ${c}\r\nm=audio ${port} RTP/AVP 8\r\n`;
+  assert.equal(parseSdp(sdp('198.51.100.20', '99999')), null);
+  assert.equal(parseSdp(sdp('198.51.100.20', 'abc')), null);
+  assert.equal(parseSdp(sdp('evil.example.com', '4000')), null);
+  assert.equal(parseSdp(sdp('198.51.100.20', '4000'))?.port, 4000);
+});

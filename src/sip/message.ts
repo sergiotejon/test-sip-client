@@ -84,6 +84,7 @@ export function parse(raw: Buffer | string): SipMessage | null {
       headers[headers.length - 1]!.value += ' ' + line.trim();
       continue;
     }
+    if (/[\r\n]/.test(line)) return null; // CR o LF sueltos: posible inyección de cabeceras
     const colon = line.indexOf(':');
     if (colon <= 0) continue;
     headers.push({ name: normalizeName(line.slice(0, colon)), value: line.slice(colon + 1).trim() });

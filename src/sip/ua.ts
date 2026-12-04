@@ -3,6 +3,7 @@
 // Todo el tráfico va al proxy de salida. No conoce el audio: solo negocia SDP y avisa con `media`.
 
 import dgram from 'node:dgram';
+import { lookup } from 'node:dns/promises';
 import { EventEmitter } from 'node:events';
 import { randomInt } from 'node:crypto';
 import {
@@ -87,6 +88,7 @@ interface Call extends CallInfo {
   ack?: SipRequest;
   okTimer?: NodeJS.Timeout;
   okDeadline?: NodeJS.Timeout;
+  ringTimer?: NodeJS.Timeout;
 }
 
 interface ClientTx {
@@ -102,6 +104,8 @@ interface ClientTx {
 const T1 = 500;
 const T2 = 4000;
 const TIMER_B = 64 * T1;
+const RING_TIMEOUT = 60_000;
+const SERVER_CACHE_MAX = 256;
 const ALLOW = 'INVITE, ACK, BYE, CANCEL, OPTIONS, UPDATE, INFO, NOTIFY';
 
 export class UserAgent extends EventEmitter<UaEvents> {
@@ -121,6 +125,8 @@ export class UserAgent extends EventEmitter<UaEvents> {
   private current: Call | undefined;
   private publicAddr: { host: string; port: number } | undefined;
   private keepaliveTimer: NodeJS.Timeout | undefined;
+  /** IPs del proxy: solo se aceptan peticiones que vengan de ellas. */
+  private proxyAddresses = new Set<string>();
 
   constructor(cfg: UaConfig) {
     super();
@@ -155,6 +161,8 @@ export class UserAgent extends EventEmitter<UaEvents> {
   }
 
   async start(): Promise<void> {
+    const resolved = await lookup(this.cfg.proxyHost, { all: true, family: 4 });
+    this.proxyAddresses = new Set(resolved.map((r) => r.address));
     await new Promise<void>((resolve, reject) => {
       this.socket.once('error', reject);
       this.socket.bind(this.cfg.sipPort, this.cfg.localIp, () => {
@@ -285,6 +293,11 @@ export class UserAgent extends EventEmitter<UaEvents> {
     if (old) clearTimeout(old.timer);
     const timer = setTimeout(() => this.serverCache.delete(key), TIMER_B);
     timer.unref();
+    if (!old && this.serverCache.size >= SERVER_CACHE_MAX) {
+      const oldest = this.serverCache.keys().next().value!;
+      clearTimeout(this.serverCache.get(oldest)!.timer);
+      this.serverCache.delete(oldest);
+    }
     this.serverCache.set(key, { response: buf, timer });
     this.emit('trace', 'out', buf.toString('utf8'));
     this.socket.send(buf, rinfo.port, rinfo.address);
@@ -660,6 +673,8 @@ export class UserAgent extends EventEmitter<UaEvents> {
   }
 
   private onRequest(req: SipRequest, rinfo: dgram.RemoteInfo): void {
+    // Solo hablamos con nuestro proxy: lo demás se descarta sin responder (evita llamadas falsas y reflexión).
+    if (!this.proxyAddresses.has(rinfo.address)) return;
     if (req.method !== 'ACK') {
       const cached = this.serverCache.get(`${this.topBranch(req)}:${req.method}`);
       if (cached) {
@@ -669,8 +684,13 @@ export class UserAgent extends EventEmitter<UaEvents> {
     }
 
     const callId = getHeader(req, 'call-id');
-    const call = this.current && this.current.callId === callId ? this.current : undefined;
     const toTag = headerParam(getHeader(req, 'to') ?? '', 'tag');
+    const fromTag = headerParam(getHeader(req, 'from') ?? '', 'tag');
+    let call = this.current && this.current.callId === callId ? this.current : undefined;
+    // Dentro del diálogo, las etiquetas tienen que coincidir (el CANCEL aún no lleva la nuestra).
+    if (call && req.method !== 'CANCEL' && toTag !== undefined) {
+      if (toTag !== call.localTag || (call.remoteTag !== undefined && fromTag !== call.remoteTag)) call = undefined;
+    }
 
     switch (req.method) {
       case 'INVITE':
@@ -755,6 +775,12 @@ export class UserAgent extends EventEmitter<UaEvents> {
       rinfo,
       buildResponse(req, 180, 'Ringing', { toTag: call.localTag, headers: [{ name: 'contact', value: this.contact }] }),
     );
+    call.ringTimer = setTimeout(() => {
+      if (this.current === call && call.state === 'incoming') {
+        this.reply(req, rinfo, buildResponse(req, 480, 'Temporarily Unavailable', { toTag: call.localTag }));
+        this.endCall(call, 'nadie contestó');
+      }
+    }, RING_TIMEOUT);
     this.emit('incoming', call);
   }
 
@@ -830,6 +856,7 @@ export class UserAgent extends EventEmitter<UaEvents> {
     call.state = 'ended';
     clearTimeout(call.okTimer);
     clearTimeout(call.okDeadline);
+    clearTimeout(call.ringTimer);
     if (this.current === call) this.current = undefined;
     this.emit('ended', call, reason);
   }

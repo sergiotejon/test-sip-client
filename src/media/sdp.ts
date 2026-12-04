@@ -1,5 +1,6 @@
 // SDP mínimo para una sesión de audio G.711 + telephone-event (RFC 4566 / 3264).
 
+import { isIPv4 } from 'node:net';
 import type { G711Codec } from './g711.ts';
 
 export interface RemoteMedia {
@@ -48,7 +49,8 @@ export function parseSdp(sdp: string, prefer: G711Codec[] = ['PCMA', 'PCMU']): R
   }
 
   const address = mediaAddr ?? sessionAddr;
-  if (!address || port === undefined) return null;
+  if (!address || !isIPv4(address) || port === undefined) return null;
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
 
   const codecOf = (pt: number) => (rtpmap.get(pt) as G711Codec | undefined) ?? STATIC_PT[pt];
   let chosen: { pt: number; codec: G711Codec } | undefined;

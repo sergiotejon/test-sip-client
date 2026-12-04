@@ -65,3 +65,8 @@ test('respuesta a REGISTER con varios Contact, Service-Route y received/rport', 
   assert.equal(headerParam(via, 'received'), '203.0.113.7');
   assert.equal(headerParam(via, 'rport'), '40123');
 });
+
+test('parse rechaza cabeceras con LF suelto (inyección)', () => {
+  const raw = 'INVITE sip:a@example.com SIP/2.0\r\nContact: <sip:a@b SIP/2.0\nRoute: <sip:evil>\r\nCall-ID: x\r\n\r\n';
+  assert.equal(parse(raw), null);
+});

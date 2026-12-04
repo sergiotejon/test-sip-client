@@ -27,12 +27,14 @@ export class RtpSession extends EventEmitter<RtpEvents> {
   private first = true;
   private dtmfBusy = false;
   private readonly port: number;
+  private readonly host: string | undefined;
   received = 0;
   sent = 0;
 
-  constructor(port: number) {
+  constructor(port: number, host?: string) {
     super();
     this.port = port;
+    this.host = host;
     this.socket.on('message', (buf, rinfo) => this.onPacket(buf, rinfo));
     this.socket.on('error', (err) => this.emit('error', err));
   }
@@ -40,7 +42,7 @@ export class RtpSession extends EventEmitter<RtpEvents> {
   bind(): Promise<void> {
     return new Promise((resolve, reject) => {
       this.socket.once('error', reject);
-      this.socket.bind(this.port, () => {
+      this.socket.bind(this.port, this.host, () => {
         this.socket.off('error', reject);
         resolve();
       });
@@ -110,8 +112,12 @@ export class RtpSession extends EventEmitter<RtpEvents> {
     header.writeUInt32BE(timestamp >>> 0, 4);
     header.writeUInt32BE(this.ssrc, 8);
     this.seq = (this.seq + 1) & 0xffff;
-    this.socket.send(Buffer.concat([header, payload]), this.remote.port, this.remote.address);
-    this.sent++;
+    try {
+      this.socket.send(Buffer.concat([header, payload]), this.remote.port, this.remote.address);
+      this.sent++;
+    } catch (err) {
+      this.emit('error', err as Error);
+    }
   }
 
   private onPacket(buf: Buffer, rinfo: dgram.RemoteInfo): void {

@@ -17,7 +17,10 @@ function log(msg: string): void {
   rl.prompt(true);
 }
 
-const peerName = (uri: string) => uri.replace(/^sip:/, '').replace(/@.*$/, '');
+// Todo lo que viene de la red se limpia de caracteres de control antes de pintarlo.
+const clean = (text: string, keepNewlines = false) =>
+  text.replace(keepNewlines ? /[\x00-\x09\x0b-\x1f\x7f]/g : /[\x00-\x1f\x7f]/g, '');
+const peerName = (uri: string) => clean(uri.replace(/^sip:/, '').replace(/@.*$/, ''));
 const duration = (from?: Date) => (from ? `${Math.round((Date.now() - from.getTime()) / 1000)} s` : '');
 
 let lastRegistered = false;
@@ -27,18 +30,18 @@ phone.on('registered', (expires) => {
 });
 phone.on('register-failed', (reason) => {
   lastRegistered = false;
-  log(`❌ Registro fallido: ${reason}. Reintento en 30 s`);
+  log(`❌ Registro fallido: ${clean(reason)}. Reintento en 30 s`);
 });
 phone.on('incoming', (call) => log(`🔔 Llamada entrante de ${peerName(call.peer)}  →  "contestar" o "rechazar"`));
-phone.on('progress', (_call, status, reason) => log(`… ${status} ${reason}`));
+phone.on('progress', (_call, status, reason) => log(`… ${status} ${clean(reason)}`));
 phone.on('answered', (call) => log(`🟢 En llamada con ${peerName(call.peer)}`));
-phone.on('media', (_call, m) => log(`🔊 Audio ${m.codec} con ${m.address}:${m.port}`));
+phone.on('media', (_call, m) => log(`🔊 Audio ${m.codec} con ${clean(m.address)}:${m.port}`));
 phone.on('ended', (call, reason) => {
   const s = phone.stats;
-  log(`🔴 Fin de la llamada (${reason}) ${duration(call.answeredAt)}  [RTP enviados ${s.sent}, recibidos ${s.received}]`);
+  log(`🔴 Fin de la llamada (${clean(reason)}) ${duration(call.answeredAt)}  [RTP enviados ${s.sent}, recibidos ${s.received}]`);
 });
 phone.on('trace', (dir, text) => {
-  if (cfg.trace) log(`${dir === 'in' ? '<<<' : '>>>'}\n${text.trimEnd()}\n`);
+  if (cfg.trace) log(`${dir === 'in' ? '<<<' : '>>>'}\n${clean(text, true).trimEnd()}\n`);
 });
 phone.on('error', (err) => log(`⚠️  ${err.message}`));
 

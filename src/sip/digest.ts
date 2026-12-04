@@ -23,6 +23,9 @@ export function digestAuthorization(opts: {
   cnonce?: string;
 }): string {
   const c = parseChallenge(opts.challenge);
+  if (c.algorithm && c.algorithm.toUpperCase() !== 'MD5') {
+    throw new Error(`Algoritmo Digest no soportado: ${c.algorithm}`);
+  }
   const realm = c.realm ?? '';
   const nonce = c.nonce ?? '';
   const ha1 = md5(`${opts.username}:${realm}:${opts.password}`);

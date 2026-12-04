@@ -19,7 +19,7 @@ export class Phone extends EventEmitter<UaEvents> {
   constructor(cfg: AppConfig) {
     super();
     this.ua = new UserAgent(cfg);
-    this.rtp = new RtpSession(cfg.rtpPort);
+    this.rtp = new RtpSession(cfg.rtpPort, cfg.localIp);
     this.audio = new AudioDevice(cfg.audioBackend);
 
     this.audio.on('frame', (pcm) => this.rtp.sendAudio(encode(this.codec, pcm)));
