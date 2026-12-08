@@ -7,6 +7,9 @@
 
 const TICK_MS = 20;
 const FRAME_BYTES = 320; // 20 ms de PCM s16 a 8 kHz
+const RATE = 8000;
+/** Lo que pasa en estos primeros ms se cuenta aparte: el arranque de la llamada. */
+const START_MS = 3000;
 
 export interface MediaClockOptions {
   /** Bloques de 20 ms que se acumulan antes de empezar a reproducir (120 ms con 6). */
@@ -22,7 +25,27 @@ export interface MediaStats {
   lateArrivals: number;
   /** Mayor espera entre dos paquetes recibidos (ms). */
   maxGapMs: number;
+  /** Jitter entre llegadas según RFC 3550 (ms). */
+  jitterMs: number;
+  /** Paquetes que no llegaron (huecos en el número de secuencia). */
+  lost: number;
+  /** Paquetes que llegaron desordenados o repetidos. */
+  reordered: number;
+  /** Veces que el altavoz se quedó sin audio (estimado) y ms de silencio en total. */
+  underruns: number;
+  underrunMs: number;
+  /** Cuántas de esas veces fueron en los primeros 3 s de audio. */
+  startUnderruns: number;
 }
+
+export interface RtpInfo {
+  seq: number;
+  timestamp: number;
+}
+
+const emptyStats = (): MediaStats => ({
+  dropped: 0, lateArrivals: 0, maxGapMs: 0, jitterMs: 0, lost: 0, reordered: 0, underruns: 0, underrunMs: 0, startUnderruns: 0,
+});
 
 export class MediaClock {
   private readonly sendQueue: Buffer[] = [];
@@ -32,10 +55,16 @@ export class MediaClock {
   private timer: NodeJS.Timeout | undefined;
   private next = 0;
   private lastRx = 0;
+  private firstRx = 0;
+  private lastRtp: (RtpInfo & { at: number }) | undefined;
+  private jitter = 0;
+  /** Audio en el búfer del reproductor (ms), suponiendo que lo consume a tiempo real. */
+  private level = 0;
+  private levelAt = 0;
   private readonly opts: MediaClockOptions;
   private readonly onSend: (pcm: Buffer) => void;
   private readonly onPlay: (pcm: Buffer) => void;
-  stats: MediaStats = { dropped: 0, lateArrivals: 0, maxGapMs: 0 };
+  stats: MediaStats = emptyStats();
 
   constructor(onSend: (pcm: Buffer) => void, onPlay: (pcm: Buffer) => void, opts: Partial<MediaClockOptions> = {}) {
     this.onSend = onSend;
@@ -53,13 +82,17 @@ export class MediaClock {
   }
 
   /** Audio recibido por la red. Se trocea en bloques de 20 ms por si el otro extremo usa otro ptime. */
-  pushReceived(pcm: Buffer, now = performance.now()): void {
+  pushReceived(pcm: Buffer, now = performance.now(), rtp?: RtpInfo): void {
     if (this.lastRx) {
       const gap = now - this.lastRx;
       if (gap > 60) this.stats.lateArrivals++;
       this.stats.maxGapMs = Math.max(this.stats.maxGapMs, Math.round(gap));
+    } else {
+      this.firstRx = now;
     }
     this.lastRx = now;
+    if (rtp) this.measureRtp(rtp, now);
+    this.drain(now);
 
     this.pendingRx = this.pendingRx.length ? Buffer.concat([this.pendingRx, pcm]) : pcm;
     while (this.pendingRx.length >= FRAME_BYTES) {
@@ -67,11 +100,14 @@ export class MediaClock {
       this.pendingRx = this.pendingRx.subarray(FRAME_BYTES);
       if (this.playing) {
         this.onPlay(frame);
+        this.level += TICK_MS;
         continue;
       }
       this.prebuffer.push(frame);
       if (this.prebuffer.length >= this.opts.prebuffer) {
         this.playing = true;
+        this.level = this.prebuffer.length * TICK_MS;
+        this.levelAt = now;
         for (const f of this.prebuffer.splice(0)) this.onPlay(f);
       }
     }
@@ -91,10 +127,44 @@ export class MediaClock {
     this.pendingRx = Buffer.alloc(0);
     this.playing = false;
     this.lastRx = 0;
+    this.firstRx = 0;
+    this.lastRtp = undefined;
+    this.jitter = 0;
+    this.level = 0;
   }
 
   resetStats(): void {
-    this.stats = { dropped: 0, lateArrivals: 0, maxGapMs: 0 };
+    this.stats = emptyStats();
+  }
+
+  /** Jitter RFC 3550, pérdidas y desorden a partir de la secuencia y la marca de tiempo. */
+  private measureRtp(rtp: RtpInfo, now: number): void {
+    const last = this.lastRtp;
+    if (last) {
+      const diff = (rtp.seq - last.seq) & 0xffff;
+      if (diff === 0 || diff > 0x8000) {
+        this.stats.reordered++; // repetido o anterior al último: no se toma como referencia
+        return;
+      }
+      this.stats.lost += diff - 1;
+      const transit = now - last.at - (((rtp.timestamp - last.timestamp) >>> 0) / RATE) * 1000;
+      this.jitter += (Math.abs(transit) - this.jitter) / 16;
+      this.stats.jitterMs = Math.round(this.jitter * 10) / 10;
+    }
+    this.lastRtp = { ...rtp, at: now };
+  }
+
+  /** Descuenta lo que el altavoz ha reproducido desde la última llegada; si no quedaba audio, hubo un corte. */
+  private drain(now: number): void {
+    if (!this.playing) return;
+    this.level -= now - this.levelAt;
+    this.levelAt = now;
+    if (this.level < 0) {
+      this.stats.underruns++;
+      this.stats.underrunMs += Math.round(-this.level);
+      if (now - this.firstRx < START_MS) this.stats.startUnderruns++;
+      this.level = 0;
+    }
   }
 
   /** Un tick de envío (público para los tests). */

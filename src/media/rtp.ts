@@ -12,7 +12,8 @@ const DTMF_EVENTS: Record<string, number> = {
 };
 
 export interface RtpEvents {
-  audio: [payload: Buffer];
+  /** Carga útil, número de secuencia y marca de tiempo RTP (para medir jitter y pérdidas). */
+  audio: [payload: Buffer, seq: number, timestamp: number];
   error: [err: Error];
 }
 
@@ -138,7 +139,7 @@ export class RtpSession extends EventEmitter<RtpEvents> {
     if (!this.remote || this.remote.address !== rinfo.address || this.remote.port !== rinfo.port) return;
     if (pt !== this.payloadType) return; // ignoramos telephone-event y comfort noise entrantes
     this.received++;
-    this.emit('audio', buf.subarray(offset, end));
+    this.emit('audio', buf.subarray(offset, end), buf.readUInt16BE(2), buf.readUInt32BE(4));
   }
 
   close(): void {

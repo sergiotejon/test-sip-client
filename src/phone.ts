@@ -52,9 +52,9 @@ export class Phone extends EventEmitter<PhoneEvents> {
       this.clock.pushCaptured(this.downsampler.process(pcm16k));
     });
     this.audio.on('error', (err) => this.emit('error', err));
-    this.rtp.on('audio', (payload) => {
+    this.rtp.on('audio', (payload, seq, timestamp) => {
       const pcm = decode(this.codec, payload);
-      this.clock.pushReceived(pcm);
+      this.clock.pushReceived(pcm, performance.now(), { seq, timestamp });
       this.recorder?.remote.write(pcm);
     });
     this.rtp.on('error', (err) => this.emit('error', err));

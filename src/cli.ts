@@ -40,7 +40,7 @@ phone.on('answered', (call) => log(`🟢 En llamada con ${peerName(call.peer)}`)
 phone.on('media', (_call, m) => log(`🔊 Audio ${m.codec} con ${clean(m.address)}:${m.port}`));
 phone.on('ended', (call, reason) => {
   const s = phone.stats;
-  log(`🔴 Fin de la llamada (${clean(reason)}) ${duration(call.answeredAt)}  [RTP enviados ${s.sent}, recibidos ${s.received} · llegadas tardías ${s.lateArrivals}, mayor espera ${s.maxGapMs} ms · micro descartado ${s.dropped}]`);
+  log(`🔴 Fin de la llamada (${clean(reason)}) ${duration(call.answeredAt)}  [RTP enviados ${s.sent}, recibidos ${s.received} · jitter ${s.jitterMs} ms, perdidos ${s.lost}, desordenados ${s.reordered}, mayor espera ${s.maxGapMs} ms · cortes de audio ${s.underruns} (${s.underrunMs} ms; ${s.startUnderruns} al empezar) · micro descartado ${s.dropped}]`);
 });
 phone.on('trace', (dir, text) => {
   if (cfg.trace) log(`${dir === 'in' ? '<<<' : '>>>'}\n${clean(text, true).trimEnd()}\n`);
@@ -125,7 +125,7 @@ rl.on('line', async (line) => {
         log(
           `Registro: ${phone.ua.registered ? 'sí' : 'no'} · grabación ${phone.recording ? 'activada' : 'no'} · IP local ${cfg.localIp}:${cfg.sipPort} · proxy ${cfg.proxyHost}:${cfg.proxyPort}\n` +
             (call
-              ? `Llamada ${call.direction === 'in' ? 'entrante' : 'saliente'} con ${peerName(call.peer)}: ${call.state} ${duration(call.answeredAt)} · ${s.codec} · RTP ${s.sent}↑ ${s.received}↓ · llegadas tardías ${s.lateArrivals} · mayor espera ${s.maxGapMs} ms · micro descartado ${s.dropped}`
+              ? `Llamada ${call.direction === 'in' ? 'entrante' : 'saliente'} con ${peerName(call.peer)}: ${call.state} ${duration(call.answeredAt)} · ${s.codec} · RTP ${s.sent}↑ ${s.received}↓ · jitter ${s.jitterMs} ms · perdidos ${s.lost} · mayor espera ${s.maxGapMs} ms · cortes de audio ${s.underruns} (${s.startUnderruns} al empezar) · micro descartado ${s.dropped}`
               : 'Sin llamada'),
         );
         break;
