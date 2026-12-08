@@ -77,6 +77,21 @@ export class AudioDevice extends EventEmitter<AudioEvents> {
     });
   }
 
+  /** Reproduce un audio corto a 8 kHz con su propio proceso, aunque no haya llamada (p. ej. un tono). */
+  playOnce(pcm: Buffer): Promise<void> {
+    const { play } = commands(this.backend, this.targets);
+    return new Promise((resolve) => {
+      const proc = spawn(play[0], play[1], { stdio: ['pipe', 'ignore', 'ignore'] });
+      proc.on('error', (err) => {
+        this.emit('error', err);
+        resolve();
+      });
+      proc.on('close', () => resolve());
+      proc.stdin?.on('error', () => {});
+      proc.stdin?.end(pcm);
+    });
+  }
+
   play(pcm: Buffer): void {
     const stdin = this.player?.stdin;
     if (stdin && !stdin.destroyed && stdin.writableLength < 16000) stdin.write(pcm); // descarta si se acumula > 0,5 s

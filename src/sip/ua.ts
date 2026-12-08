@@ -24,6 +24,9 @@ import {
 import { digestAuthorization } from './digest.ts';
 import { buildSdp, parseSdp, type RemoteMedia } from '../media/sdp.ts';
 
+
+/** Motivo de fin de llamada cuando cuelga la otra persona. */
+export const REMOTE_HANGUP = 'colgó el otro extremo';
 export interface UaConfig {
   /** Usuario de la AOR: sip:<user>@<domain>. */
   user: string;
@@ -708,7 +711,7 @@ export class UserAgent extends EventEmitter<UaEvents> {
       case 'BYE':
         if (!call) return this.reply(req, rinfo, buildResponse(req, 481, 'Call/Transaction Does Not Exist'));
         this.reply(req, rinfo, buildResponse(req, 200, 'OK'));
-        this.endCall(call, 'colgó el otro extremo');
+        this.endCall(call, REMOTE_HANGUP);
         return;
       case 'UPDATE': {
         if (!call) return this.reply(req, rinfo, buildResponse(req, 481, 'Call/Transaction Does Not Exist'));

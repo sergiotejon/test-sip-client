@@ -8,9 +8,11 @@ import { MediaClock, type MediaStats } from './media/clock.ts';
 import { Downsampler16to8 } from './media/resample.ts';
 import { decode, encode, type G711Codec } from './media/g711.ts';
 import { RtpSession } from './media/rtp.ts';
+import { useHandsFree } from './media/bluetooth.ts';
+import { hangupTone } from './media/tones.ts';
 import { CallRecorder, type RecordingInfo } from './record/recorder.ts';
 import type { RemoteMedia } from './media/sdp.ts';
-import { UserAgent, type CallInfo, type UaEvents } from './sip/ua.ts';
+import { REMOTE_HANGUP, UserAgent, type CallInfo, type UaEvents } from './sip/ua.ts';
 import type { AppConfig } from './config.ts';
 
 export interface PhoneEvents extends UaEvents {
@@ -34,6 +36,8 @@ export class Phone extends EventEmitter<PhoneEvents> {
   private aec: EchoCanceller | undefined;
   /** Micro y altavoz en uso (descripción legible); undefined = el predeterminado del sistema. */
   devices: { source?: string; sink?: string } = {};
+  /** Deja los cascos Bluetooth en el perfil que tenían al arrancar. */
+  private restoreBluetooth: (() => Promise<void>) | undefined;
 
   constructor(cfg: AppConfig) {
     super();
@@ -62,10 +66,12 @@ export class Phone extends EventEmitter<PhoneEvents> {
     this.rtp.on('error', (err) => this.emit('error', err));
 
     this.ua.on('media', (call, media) => this.startMedia(media));
-    this.ua.on('ended', () => {
+    this.ua.on('ended', (_call, reason) => {
       this.stopMedia();
       this.stopRecording();
       this.recordWanted = false;
+      // Si cuelga la otra persona, un tono lo deja claro (si no, solo se oye silencio).
+      if (reason === REMOTE_HANGUP) void this.audio.playOnce(hangupTone());
     });
     this.ua.on('answered', () => {
       if (this.recordWanted) this.startRecording();
@@ -100,6 +106,10 @@ export class Phone extends EventEmitter<PhoneEvents> {
         this.devices.sink = d.description;
       }
       this.audio.targets = { source, sink };
+      if (source) {
+        this.restoreBluetooth = await useHandsFree(source);
+        if (this.restoreBluetooth) this.devices.source += ' (manos libres)';
+      }
     }
     let aecOn = false;
     if (this.cfg.aec) {
@@ -118,6 +128,7 @@ export class Phone extends EventEmitter<PhoneEvents> {
       await this.ua.start();
     } catch (err) {
       await this.aec?.stop(); // no dejar el módulo de eco cargado si no llegamos a arrancar
+      await this.restoreBluetooth?.();
       throw err;
     }
     return aecOn;
@@ -129,6 +140,7 @@ export class Phone extends EventEmitter<PhoneEvents> {
     await this.ua.stop();
     this.rtp.close();
     await this.aec?.stop();
+    await this.restoreBluetooth?.();
   }
 
   dial(target: string): CallInfo {
