@@ -3,7 +3,7 @@
 
 import { EventEmitter } from 'node:events';
 import { AudioDevice } from './media/audio.ts';
-import { AEC_SINK, AEC_SOURCE, EchoCanceller } from './media/aec.ts';
+import { AEC_SINK, AEC_SOURCE, EchoCanceller, listDevices, resolveDevice } from './media/aec.ts';
 import { MediaClock, type MediaStats } from './media/clock.ts';
 import { Downsampler16to8 } from './media/resample.ts';
 import { decode, encode, type G711Codec } from './media/g711.ts';
@@ -32,6 +32,8 @@ export class Phone extends EventEmitter<PhoneEvents> {
   private readonly recordingsDir: string;
   private readonly cfg: AppConfig;
   private aec: EchoCanceller | undefined;
+  /** Micro y altavoz en uso (descripción legible); undefined = el predeterminado del sistema. */
+  devices: { source?: string; sink?: string } = {};
 
   constructor(cfg: AppConfig) {
     super();
@@ -81,11 +83,29 @@ export class Phone extends EventEmitter<PhoneEvents> {
 
   /** true si la cancelación de eco quedó activa. */
   async start(): Promise<boolean> {
+    // Si se configuró micro o altavoz, se comprueba ahora: sin él no se arranca, para no acabar
+    // hablando por otro dispositivo sin darse cuenta.
+    let source = this.cfg.audioSource;
+    let sink = this.cfg.audioSink;
+    if (this.cfg.audioBackend === 'pw' && (source || sink)) {
+      const all = await listDevices();
+      if (source) {
+        const d = resolveDevice(source, all.sources, 'micrófono');
+        source = d.name;
+        this.devices.source = d.description;
+      }
+      if (sink) {
+        const d = resolveDevice(sink, all.sinks, 'altavoz');
+        sink = d.name;
+        this.devices.sink = d.description;
+      }
+      this.audio.targets = { source, sink };
+    }
     let aecOn = false;
     if (this.cfg.aec) {
       try {
         this.aec = new EchoCanceller();
-        await this.aec.start(this.cfg.audioSource, this.cfg.audioSink);
+        await this.aec.start(source, sink);
         this.audio.targets = { source: AEC_SOURCE, sink: AEC_SINK };
         aecOn = true;
       } catch (err) {

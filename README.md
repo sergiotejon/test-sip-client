@@ -44,7 +44,9 @@ Un número sin `sip:` se marca como `sip:<número>@<SIP_DOMAIN>`.
 
 Si la otra persona te oye «de fondo», «como en una cueva» o con eco, revisa tres cosas:
 
-1. **Qué micrófono usas.** El predeterminado puede ser el de la webcam, lejos de la boca. `dispositivos` lista los micrófonos y altavoces. Pon el que quieras en `AUDIO_SOURCE` y `AUDIO_SINK`.
+1. **Qué micrófono usas.** El predeterminado puede ser el de la webcam, lejos de la boca. `dispositivos` lista los micrófonos y altavoces. Pon el que quieras en `AUDIO_SOURCE` y `AUDIO_SINK`. Vale el nombre completo o un trozo del nombre o la descripción (`AUDIO_SOURCE=JBL`).
+
+   Sin ellos se usa el dispositivo predeterminado del sistema, que puede cambiar solo, por ejemplo al conectar unos cascos Bluetooth. Con ellos, el cliente comprueba al arrancar que existen y no arranca si no los encuentra. Si el dispositivo desaparece durante la llamada, el audio se corta en vez de pasar a otro.
 2. **La cancelación de eco** (`AUDIO_AEC=on`, por defecto con PipeWire). Sin ella, el micrófono capta lo que suena por los altavoces y la otra persona se oye a sí misma con retraso.
 3. **El nivel del micrófono.** Si satura, bájalo con `wpctl set-volume <id> 0.6`.
 

@@ -26,6 +26,24 @@ export async function listDevices(): Promise<{ sources: AudioDeviceInfo[]; sinks
   return { sources: await list('sources'), sinks: await list('sinks') };
 }
 
+/**
+ * Busca el dispositivo configurado: por nombre exacto o por un trozo del nombre o la descripción
+ * («JBL», «Camera»), sin distinguir mayúsculas. Falla si no está o si hay más de uno.
+ */
+export function resolveDevice(wanted: string, devices: AudioDeviceInfo[], kind: string): AudioDeviceInfo {
+  const exact = devices.find((d) => d.name === wanted);
+  if (exact) return exact;
+  const w = wanted.toLowerCase();
+  const matches = devices.filter((d) => d.name.toLowerCase().includes(w) || d.description.toLowerCase().includes(w));
+  if (matches.length === 1) return matches[0]!;
+  const list = devices.map((d) => `  ${d.description} (${d.name})`).join('\n');
+  throw new Error(
+    matches.length === 0
+      ? `No encuentro el ${kind} «${wanted}». Disponibles:\n${list}`
+      : `«${wanted}» coincide con varios ${kind}s: ${matches.map((d) => d.description).join(', ')}. Usa un nombre más concreto.`,
+  );
+}
+
 async function findModule(): Promise<string | undefined> {
   const { stdout } = await run('pactl', ['list', 'short', 'modules']);
   return stdout

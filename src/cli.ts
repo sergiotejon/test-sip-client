@@ -168,7 +168,7 @@ log(`Arrancando: ${cfg.user}@${cfg.domain} vía ${cfg.proxyHost}:${cfg.proxyPort
 try {
   const aecOn = await phone.start();
   log(
-    `🎙️  Micro: ${cfg.audioSource ?? 'predeterminado'} · altavoz: ${cfg.audioSink ?? 'predeterminado'}` +
+    `🎙️  Micro: ${phone.devices.source ?? 'el del sistema (puede cambiar solo)'} · altavoz: ${phone.devices.sink ?? 'el del sistema (puede cambiar solo)'}` +
       (aecOn ? ' · cancelación de eco activada' : ''),
   );
 } catch (err) {

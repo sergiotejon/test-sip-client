@@ -28,7 +28,10 @@ function commands(backend: AudioBackend, targets: AudioTargets): { rec: [string,
   // pw-cat escribe en stdout con búfer de stdio: sin stdbuf entrega bloques de 4096 bytes cada 256 ms
   // y el RTP sale a ráfagas, que el otro extremo oye como voz robótica.
   const args = (rate: number) => ['--raw', '--format', 's16', '--rate', String(rate), '--channels', '1'];
-  const target = (name?: string) => (name ? ['--target', name] : []);
+  // Con un dispositivo elegido, que PipeWire no mueva el audio a otro si ese desaparece
+  // (p. ej. al apagar unos cascos Bluetooth): mejor cortar que sonar por los altavoces.
+  const target = (name?: string) =>
+    name ? ['--target', name, '-P', '{ node.dont-fallback = true node.dont-reconnect = true node.dont-move = true }'] : [];
   return {
     rec: ['stdbuf', ['-o0', 'pw-cat', '--record', ...target(targets.source), ...args(CAPTURE_RATE), '--latency', '20ms', '-']],
     // Más margen al reproducir: su búfer es el colchón contra el jitter de la red.
