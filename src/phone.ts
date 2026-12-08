@@ -1,14 +1,13 @@
-// Teléfono: une el agente SIP con el RTP y el audio del sistema.
-// Es la pieza que reutilizará después el puente hacia client.
+// Teléfono: une el agente SIP con el RTP y un origen de audio (AudioPort).
+// Con SystemAudio es el softphone del CLI; con WebRtcAudio, la pasarela hacia el navegador.
 
 import { EventEmitter } from 'node:events';
-import { AudioDevice } from './media/audio.ts';
-import { AEC_SINK, AEC_SOURCE, EchoCanceller, listDevices, resolveDevice } from './media/aec.ts';
 import { MediaClock, type MediaStats } from './media/clock.ts';
 import { Downsampler16to8 } from './media/resample.ts';
 import { decode, encode, type G711Codec } from './media/g711.ts';
 import { RtpSession } from './media/rtp.ts';
-import { pairBluetooth, useHandsFree } from './media/bluetooth.ts';
+import type { AudioPort } from './media/port.ts';
+import { SystemAudio } from './media/system-audio.ts';
 import { hangupTone } from './media/tones.ts';
 import { CallRecorder, type RecordingInfo } from './record/recorder.ts';
 import type { RemoteMedia } from './media/sdp.ts';
@@ -23,7 +22,7 @@ export interface PhoneEvents extends UaEvents {
 export class Phone extends EventEmitter<PhoneEvents> {
   readonly ua: UserAgent;
   private readonly rtp: RtpSession;
-  private readonly audio: AudioDevice;
+  private readonly audio: AudioPort;
   private readonly clock: MediaClock;
   private readonly downsampler = new Downsampler16to8();
   private codec: G711Codec = 'PCMA';
@@ -32,19 +31,13 @@ export class Phone extends EventEmitter<PhoneEvents> {
   /** Grabar la próxima llamada (o la actual). Se apaga al terminar cada llamada. */
   private recordWanted = false;
   private readonly recordingsDir: string;
-  private readonly cfg: AppConfig;
-  private aec: EchoCanceller | undefined;
-  /** Micro y altavoz en uso (descripción legible); undefined = el predeterminado del sistema. */
-  devices: { source?: string; sink?: string } = {};
-  /** Deja los cascos Bluetooth en el perfil que tenían al arrancar. */
-  private restoreBluetooth: (() => Promise<void>) | undefined;
 
-  constructor(cfg: AppConfig) {
+  /** Sin `audio`, el micro y el altavoz del sistema según la configuración. */
+  constructor(cfg: AppConfig, audio: AudioPort = new SystemAudio(cfg)) {
     super();
     this.ua = new UserAgent(cfg);
     this.rtp = new RtpSession(cfg.rtpPort, cfg.localIp);
-    this.cfg = cfg;
-    this.audio = new AudioDevice(cfg.audioBackend, { source: cfg.audioSource, sink: cfg.audioSink });
+    this.audio = audio;
     this.recordingsDir = cfg.recordingsDir;
 
     // El reloj de medios marca el ritmo: un paquete RTP cada 20 ms y reproducción con colchón.
@@ -52,12 +45,17 @@ export class Phone extends EventEmitter<PhoneEvents> {
       (pcm) => this.rtp.sendAudio(encode(this.codec, pcm)),
       (pcm) => this.audio.play(pcm),
     );
-    this.audio.on('frame', (pcm16k) => {
+    this.audio.onFrame((pcm) => {
+      if (this.audio.captureRate === 8000) {
+        this.recorder?.local.write(pcm);
+        this.clock.pushCaptured(pcm);
+        return;
+      }
       // Se graba en banda ancha (mejor para Whisper) y se envía a 8 kHz (lo que admite G.711).
-      this.recorder?.local.write16k(pcm16k);
-      this.clock.pushCaptured(this.downsampler.process(pcm16k));
+      this.recorder?.local.write16k(pcm);
+      this.clock.pushCaptured(this.downsampler.process(pcm));
     });
-    this.audio.on('error', (err) => this.emit('error', err));
+    this.audio.onError((err) => this.emit('error', err));
     this.rtp.on('audio', (payload, seq, timestamp) => {
       const pcm = decode(this.codec, payload);
       this.clock.pushReceived(pcm, performance.now(), { seq, timestamp });
@@ -87,45 +85,19 @@ export class Phone extends EventEmitter<PhoneEvents> {
     }
   }
 
+  /** Micro y altavoz en uso (descripción legible); vacío = el predeterminado del sistema. */
+  get devices(): { source?: string; sink?: string } {
+    return this.audio.devices;
+  }
+
   /** true si la cancelación de eco quedó activa. */
   async start(): Promise<boolean> {
-    // Si se configuró micro o altavoz, se comprueba ahora: sin él no se arranca, para no acabar
-    // hablando por otro dispositivo sin darse cuenta.
-    let source = this.cfg.audioSource;
-    let sink = this.cfg.audioSink;
-    if (this.cfg.audioBackend === 'pw' && (source || sink)) {
-      const all = await listDevices();
-      if (source) {
-        source = resolveDevice(source, all.sources, 'micrófono').name;
-      }
-      if (sink) sink = resolveDevice(sink, all.sinks, 'altavoz').name;
-      ({ source, sink } = pairBluetooth(source, sink));
-      if (source) this.devices.source = resolveDevice(source, all.sources, 'micrófono').description;
-      if (sink) this.devices.sink = resolveDevice(sink, all.sinks, 'altavoz').description;
-      this.audio.targets = { source, sink };
-      if (source) {
-        this.restoreBluetooth = await useHandsFree(source);
-        if (this.restoreBluetooth) this.devices.source += ' (manos libres)';
-      }
-    }
-    let aecOn = false;
-    if (this.cfg.aec) {
-      try {
-        this.aec = new EchoCanceller();
-        await this.aec.start(source, sink);
-        this.audio.targets = { source: AEC_SOURCE, sink: AEC_SINK };
-        aecOn = true;
-      } catch (err) {
-        this.aec = undefined;
-        this.emit('error', new Error(`Sin cancelación de eco (${(err as Error).message.split('\n')[0]})`));
-      }
-    }
+    const aecOn = await this.audio.prepare();
     try {
       await this.rtp.bind();
       await this.ua.start();
     } catch (err) {
-      await this.aec?.stop(); // no dejar el módulo de eco cargado si no llegamos a arrancar
-      await this.restoreBluetooth?.();
+      await this.audio.dispose(); // no dejar el módulo de eco cargado si no llegamos a arrancar
       throw err;
     }
     return aecOn;
@@ -136,8 +108,7 @@ export class Phone extends EventEmitter<PhoneEvents> {
     this.stopRecording();
     await this.ua.stop();
     this.rtp.close();
-    await this.aec?.stop();
-    await this.restoreBluetooth?.();
+    await this.audio.dispose();
   }
 
   dial(target: string): CallInfo {

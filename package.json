@@ -14,10 +14,14 @@
     "whisper:model": "node scripts/download-model.ts",
     "wer": "node scripts/wer.ts",
     "test": "node --test test/",
-    "typecheck": "tsc"
+    "typecheck": "tsc",
+    "gateway": "node --env-file-if-exists=.env src/gateway-cli.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
     "typescript": "^7.0.2"
+  },
+  "dependencies": {
+    "werift": "0.29.3"
   }
 }

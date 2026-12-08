@@ -1,6 +1,6 @@
 # test-sip-client
 
-Softphone SIP mínimo en TypeScript para Node ≥ 24, sin dependencias en ejecución: se ejecuta directamente con `node`, sin compilar. Registra una cuenta SIP, llama, recibe llamadas y envía DTMF, con el micrófono y el altavoz del sistema.
+Softphone SIP mínimo en TypeScript para Node ≥ 24: se ejecuta directamente con `node`, sin compilar. Registra una cuenta SIP, llama, recibe llamadas y envía DTMF, con el micrófono y el altavoz del sistema. El CLI no tiene dependencias en ejecución; la pasarela WebRTC usa [werift](https://github.com/shinyoshiaki/werift-webrtc).
 
 Es un proyecto de prueba: un MVP para entender SIP de cerca, no un softphone de producción.
 
@@ -12,11 +12,12 @@ Es un proyecto de prueba: un MVP para entender SIP de cerca, no un softphone de 
 - **Audio:** G.711 A-law y µ-law en paquetes RTP de 20 ms, y DTMF RFC 4733.
 - **Dispositivos de audio:** PipeWire (`pw-cat`) o ALSA (`arecord`/`aplay`). Se puede elegir micrófono y altavoz.
 - **Cancelación de eco:** usa el módulo echo-cancel de PipeWire (WebRTC AEC), que además controla la ganancia y reduce el ruido. Se carga al arrancar y se quita al salir.
+- **Pasarela WebRTC (prueba):** con `npm run gateway`, el audio va a una página en el navegador en vez de al micro y al altavoz del equipo. Ver [Pasarela WebRTC](#pasarela-webrtc).
 - **Grabación y transcripción opcionales:** se activan en cada llamada con `grabar`. Se guarda un WAV por interlocutor y, al colgar, se transcribe en local con [whisper.cpp](https://github.com/ggml-org/whisper.cpp), indicando quién dijo qué.
 
 ## Requisitos
 
-No hay dependencias de npm para ejecutarlo: `npm install` solo instala TypeScript y los tipos para desarrollar. Lo que sí necesita del sistema:
+El CLI no tiene dependencias de npm en ejecución. La pasarela necesita `npm install` (werift). Lo que sí necesita del sistema:
 
 | Para qué | Qué | Cómo |
 |---|---|---|
@@ -126,6 +127,29 @@ Da la tasa de error por palabra (WER) de cada persona, sin contar mayúsculas, t
 
 **Al probar con dos teléfonos en la misma habitación,** cada micrófono capta también la voz de la otra persona, y esa frase sale en los dos canales. Usa auriculares, o pon los teléfonos en sitios distintos.
 
+## Pasarela WebRTC
+
+Primer paso (E0) de la skill de telefonía de CuriaBots ([dev#2676](https://github.com/overmind-swarm/dev/issues/2676)): llamar y contestar desde el navegador, con el mismo troncal.
+
+```bash
+npm install
+npm run gateway   # usa el mismo .env que el CLI
+```
+
+Imprime una URL `http://localhost:8089/#t=…`. Ábrela **en el mismo equipo**:
+1. Pulsa «Conectar audio» y permite el micrófono.
+2. Llama a un número, o contesta y rechaza las entrantes.
+
+La página permite silenciar, colgar y grabar cada llamada.
+
+- **Códec:** en el lado del navegador solo se negocia G.711 (PCMU/PCMA) con DTLS-SRTP, así que no hace falta Opus ni remuestrear. La cancelación de eco la hace el navegador.
+- **Sin STUN de terceros.** Para probar TURN se configuran `TURN_URLS` (p. ej. `turns:turn.example.com:443?transport=tcp`), `TURN_USERNAME` y `TURN_CREDENTIAL`. `TURN_RELAY_ONLY=1` fuerza el relay en los dos lados, para medir el audio por TURN sobre TCP/TLS.
+- **Seguridad:**
+  - Escucha solo en `127.0.0.1` (`GATEWAY_PORT`, por defecto 8089).
+  - Cada arranque genera un token, que va en el fragmento de la URL y la página manda en una cabecera.
+  - Solo acepta `Host` local, contra DNS rebinding. No envía CORS y la página lleva una CSP estricta.
+- **Si se cae el audio del navegador** en mitad de una llamada, la pasarela cuelga a los 20 s salvo que vuelva.
+
 ## Desarrollo
 
 ```bash
@@ -148,7 +172,13 @@ npm run typecheck  # tsc
 | `src/record/vad.ts` | Detección de voz y de eco por energía |
 | `src/record/transcribe.ts` | Transcripción con whisper.cpp por tramos y canal |
 | `src/media/aec.ts` | Cancelación de eco de PipeWire y lista de dispositivos |
-| `src/phone.ts` | Une SIP, RTP, audio y grabación |
+| `src/phone.ts` | Une SIP, RTP, un origen de audio (`AudioPort`) y grabación |
+| `src/media/port.ts` | `AudioPort`: de dónde sale y adónde va el audio de la llamada |
+| `src/media/system-audio.ts` | `AudioPort` del micro y el altavoz del sistema, con eco y Bluetooth |
+| `src/media/webrtc-audio.ts` | `AudioPort` de un navegador por WebRTC (werift, G.711) |
+| `src/gateway/server.ts` | Servidor local de la pasarela: página, órdenes y eventos |
+| `src/gateway/page.ts` | Página de prueba de la pasarela |
+| `src/gateway-cli.ts` | Arranque de la pasarela (`npm run gateway`) |
 | `src/media/clock.ts` | Reloj de 20 ms: envía RTP a ritmo fijo y reproduce con colchón |
 | `src/cli.ts` | Línea de comandos |
 | `scripts/download-model.ts` | Descarga de modelos de whisper.cpp |
@@ -161,6 +191,7 @@ npm run typecheck  # tsc
 - Sin STUN ni ICE. Con `SIP_NAT=auto` se supone que el router conserva el puerto RTP.
 - Sin DNS NAPTR/SRV: el proxy se resuelve por registro A.
 - Una llamada a la vez. Sin espera, transferencia ni conferencia.
+- La pasarela es una prueba local de un solo navegador. Las entrantes solo suenan con la página abierta.
 - La cancelación de eco solo funciona con PipeWire. Con ALSA, usa auriculares.
 - El colchón de recepción es fijo (120 ms) y no se adapta a la red.
 - La transcripción se hace al colgar, no en directo. El audio telefónico (8 kHz) limita la precisión, y Whisper puede inventar frases en los silencios largos.
