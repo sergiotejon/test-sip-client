@@ -8,7 +8,7 @@ import { MediaClock, type MediaStats } from './media/clock.ts';
 import { Downsampler16to8 } from './media/resample.ts';
 import { decode, encode, type G711Codec } from './media/g711.ts';
 import { RtpSession } from './media/rtp.ts';
-import { useHandsFree } from './media/bluetooth.ts';
+import { pairBluetooth, useHandsFree } from './media/bluetooth.ts';
 import { hangupTone } from './media/tones.ts';
 import { CallRecorder, type RecordingInfo } from './record/recorder.ts';
 import type { RemoteMedia } from './media/sdp.ts';
@@ -96,15 +96,12 @@ export class Phone extends EventEmitter<PhoneEvents> {
     if (this.cfg.audioBackend === 'pw' && (source || sink)) {
       const all = await listDevices();
       if (source) {
-        const d = resolveDevice(source, all.sources, 'micrófono');
-        source = d.name;
-        this.devices.source = d.description;
+        source = resolveDevice(source, all.sources, 'micrófono').name;
       }
-      if (sink) {
-        const d = resolveDevice(sink, all.sinks, 'altavoz');
-        sink = d.name;
-        this.devices.sink = d.description;
-      }
+      if (sink) sink = resolveDevice(sink, all.sinks, 'altavoz').name;
+      ({ source, sink } = pairBluetooth(source, sink));
+      if (source) this.devices.source = resolveDevice(source, all.sources, 'micrófono').description;
+      if (sink) this.devices.sink = resolveDevice(sink, all.sinks, 'altavoz').description;
       this.audio.targets = { source, sink };
       if (source) {
         this.restoreBluetooth = await useHandsFree(source);

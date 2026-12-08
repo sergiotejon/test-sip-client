@@ -22,3 +22,12 @@ test('el tono de colgado dura 400 ms por pitido y alterna tono y silencio', () =
   assert.ok(rms(100, 1500) > 4000); // sonando
   assert.equal(rms(1700, 3100), 0); // silencio
 });
+
+test('con Bluetooth, micro y altavoz van juntos', async () => {
+  const { pairBluetooth } = await import('../src/media/bluetooth.ts');
+  const mac = '00:11:22:AA:BB:CC';
+  assert.deepEqual(pairBluetooth(`bluez_input.${mac}`, undefined), { source: `bluez_input.${mac}`, sink: `bluez_output.${mac}` });
+  assert.deepEqual(pairBluetooth(undefined, `bluez_output.${mac}`), { source: `bluez_input.${mac}`, sink: `bluez_output.${mac}` });
+  assert.throws(() => pairBluetooth(`bluez_input.${mac}`, 'alsa_output.pci-0000_00_1b.0.analog-stereo'), /mismo dispositivo/);
+  assert.deepEqual(pairBluetooth('alsa_input.x', 'alsa_output.y'), { source: 'alsa_input.x', sink: 'alsa_output.y' });
+});

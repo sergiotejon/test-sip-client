@@ -39,3 +39,21 @@ export async function useHandsFree(source: string): Promise<(() => Promise<void>
     if (previous) await pactl(['set-card-profile', card, previous]).catch(() => {});
   };
 }
+
+const MAC = /^bluez_(input|output)\.([0-9A-F]{2}(?::[0-9A-F]{2}){5})$/i;
+
+/**
+ * Con cascos Bluetooth, micro y altavoz tienen que ser el mismo dispositivo: en manos libres el
+ * perfil cambia los dos a la vez. Si solo se eligió uno, el otro se completa; si son distintos, error.
+ */
+export function pairBluetooth(source: string | undefined, sink: string | undefined): { source?: string; sink?: string } {
+  const src = source ? MAC.exec(source)?.[2] : undefined;
+  const snk = sink ? MAC.exec(sink)?.[2] : undefined;
+  if (!src && !snk) return { source, sink };
+  if (src && !sink) return { source, sink: `bluez_output.${src}` };
+  if (snk && !source) return { source: `bluez_input.${snk}`, sink };
+  if (src !== snk) {
+    throw new Error('Con cascos Bluetooth, micro y altavoz deben ser el mismo dispositivo: pon el mismo en AUDIO_SOURCE y AUDIO_SINK, o solo uno de los dos.');
+  }
+  return { source, sink };
+}
