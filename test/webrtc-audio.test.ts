@@ -52,6 +52,10 @@ test('audio en los dos sentidos con PCMU, y solo durante la llamada', async (t) 
   const gw = new WebRtcAudio();
   const frames: Buffer[] = [];
   gw.onFrame((pcm) => frames.push(Buffer.from(pcm)));
+  // Dos oyentes del estado (p. ej. la pasarela y el log): los dos reciben los avisos.
+  const states: [string[], string[]] = [[], []];
+  gw.onPeerState((s) => states[0].push(s));
+  gw.onPeerState((s) => states[1].push(s));
   const offer = await gw.createOffer();
   assert.match(offer, /PCMU\/8000/);
   assert.doesNotMatch(offer, /opus/i);
@@ -63,6 +67,7 @@ test('audio en los dos sentidos con PCMU, y solo durante la llamada', async (t) 
   });
   await gw.acceptAnswer(browser.answer);
   await until(() => gw.peerState === 'connected', 10000);
+  await until(() => states[0].includes('connected') && states[1].includes('connected'));
 
   // Fuera de llamada, lo del micro no sale hacia la línea.
   for (let i = 0; i < 5; i++) browser.send(tone(440));

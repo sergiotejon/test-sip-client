@@ -42,9 +42,10 @@ export class WebRtcAudio implements AudioPort {
   private pending: Buffer = Buffer.alloc(0);
   /** Solo hay audio hacia la línea durante una llamada (entre start y stop). */
   private inCall = false;
-  private frameCb: (pcm: Buffer) => void = () => {};
-  private errorCb: (err: Error) => void = () => {};
-  private stateCb: (state: PeerState) => void = () => {};
+  // Varios oyentes por evento: Phone, la pasarela y el log se suscriben por separado.
+  private readonly frameCbs: ((pcm: Buffer) => void)[] = [];
+  private readonly errorCbs: ((err: Error) => void)[] = [];
+  private readonly stateCbs: ((state: PeerState) => void)[] = [];
   private readonly opts: WebRtcAudioOptions;
 
   constructor(opts: WebRtcAudioOptions = {}) {
@@ -52,16 +53,16 @@ export class WebRtcAudio implements AudioPort {
   }
 
   onFrame(cb: (pcm: Buffer) => void): void {
-    this.frameCb = cb;
+    this.frameCbs.push(cb);
   }
 
   onError(cb: (err: Error) => void): void {
-    this.errorCb = cb;
+    this.errorCbs.push(cb);
   }
 
   /** Estado de la conexión con el navegador. */
   onPeerState(cb: (state: PeerState) => void): void {
-    this.stateCb = cb;
+    this.stateCbs.push(cb);
   }
 
   get peerState(): PeerState {
@@ -84,7 +85,9 @@ export class WebRtcAudio implements AudioPort {
     transceiver.onTrack.subscribe((remote) => {
       remote.onReceiveRtp.subscribe((rtp) => this.onRtp(rtp));
     });
-    pc.connectionStateChange.subscribe((state) => this.stateCb(state));
+    pc.connectionStateChange.subscribe((state) => {
+      if (pc === this.pc) for (const cb of this.stateCbs) cb(state); // los avisos de una sesión ya sustituida no cuentan
+    });
     await pc.setLocalDescription(await pc.createOffer());
     await waitGathering(pc);
     return pc.localDescription!.sdp;
@@ -137,7 +140,7 @@ export class WebRtcAudio implements AudioPort {
       try {
         this.track.writeRtp(new RtpPacket(header, encode(this.codec, pcm8k.subarray(off, off + FRAME_BYTES))));
       } catch (err) {
-        this.errorCb(err as Error);
+        for (const cb of this.errorCbs) cb(err as Error);
         return;
       }
     }
@@ -159,7 +162,8 @@ export class WebRtcAudio implements AudioPort {
     this.pending = this.pending.length ? Buffer.concat([this.pending, pcm]) : pcm;
     // El navegador suele mandar paquetes de 20 ms, pero el ptime puede variar: se reparte en bloques de 20 ms.
     while (this.pending.length >= FRAME_BYTES) {
-      this.frameCb(this.pending.subarray(0, FRAME_BYTES));
+      const frame = this.pending.subarray(0, FRAME_BYTES);
+      for (const cb of this.frameCbs) cb(frame);
       this.pending = this.pending.subarray(FRAME_BYTES);
     }
     // Un búfer que no se vacía es un error de ritmo; se corta para no acumular retardo.
